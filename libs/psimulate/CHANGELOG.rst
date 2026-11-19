@@ -1,3 +1,9 @@
+**1.1.6 - 11/18/26**
+
+- Read the installed packages with ``importlib.metadata`` in ``pip_env.validate``, so
+  psimulate runs from a venv without ``pip``. Names are compared in normalized form, so
+  a ``requirements.txt`` that ``pip`` wrote still matches on restart
+
 **1.1.5 - 11/24/26**
 
 - Fix the Read the Docs build, which read cluster-tools' version together with the date
