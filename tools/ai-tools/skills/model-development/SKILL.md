@@ -68,9 +68,7 @@ finalize & PR = finalize_core         # Finalize: artifacts held out; user-gated
 1. Resolve the target **model repo** from $ARGUMENTS (a `vivarium_*` model repo,
    e.g. `vivarium_gates_mncnh`) and `cd` there. This workflow runs in the model
    repo, not in `vivarium-suite`.
-2. Activate the repo's environment. Use the `environments` skill: in a repo with a
-   `uv.lock` that means `source environment.sh` (or `uv sync --locked`) and the
-   checkout's `.venv`, not a conda env.
+2. Activate the repo's environment with the `environments` skill.
 3. Get the latest code from the remote: run `git fetch origin`. If the fetch
    fails, tell the user and ask whether to continue from the local state.
 4. Choose the **base branch**. If $ARGUMENTS names one, use it. Otherwise use
