@@ -364,7 +364,7 @@ class Pipeline:
         resources: dict[str, Any] | None = None,
         name: str | None = None,
     ) -> None:
-        """Add a step that runs the shell ``command`` under ``/bin/sh``.
+        """Add a step that runs the shell ``command`` under bash with ``pipefail``.
 
         The step is compiled by
         :func:`~vivarium.dagger.frontend.command_step.command_step` with the pipeline's

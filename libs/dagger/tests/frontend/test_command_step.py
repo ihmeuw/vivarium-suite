@@ -1,7 +1,6 @@
 """Acceptance tests for the command_step frontend (``frontend.command_step``).
 
-Every shell command in these tests uses POSIX sh syntax only, since a command step runs
-under ``/bin/sh``.
+A command step runs under bash with ``pipefail`` set.
 """
 
 import os
@@ -1030,12 +1029,12 @@ def test_the_command_does_not_run_when_an_output_directory_cannot_be_created(
     assert not marker.exists()
 
 
-def test_the_command_runs_under_bin_sh(tmp_path: Path) -> None:
-    """A command that writes "$0" to its output writes /bin/sh."""
+def test_the_command_runs_under_bin_bash(tmp_path: Path) -> None:
+    """A command that writes "$0" to its output writes /bin/bash."""
     pipeline, product = _one_step(tmp_path, 'printf %s "$0" > {out}')
 
     assert run(pipeline) == {"step": TaskOutcome.SUCCESS}
-    assert product.read_text() == "/bin/sh"
+    assert product.read_text() == "/bin/bash"
 
 
 def test_the_command_runs_in_the_working_directory_of_the_process(

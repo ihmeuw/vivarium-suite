@@ -136,8 +136,8 @@ the step writes its result. Each step runs on a compute node, which cannot see t
 ``/tmp`` of the host that runs ``dagger``. When the step's runner does not find the run
 directory, it runs nothing and writes the message below to the standard error of its
 Slurm job. Jobmon keeps the end of that stream with the failed attempt, so you see the
-message in Jobmon's GUI and not in ``dagger``'s output. Jobmon tries the step again up
-to the ``-m/--max-attempts`` limit before it gives up.
+message in Jobmon's GUI and not in ``dagger``'s output. With ``-m/--max-attempts`` set
+above its default of 1, Jobmon tries the step again up to that limit before it gives up.
 
 .. code-block:: text
 
@@ -424,9 +424,9 @@ then gives the cause, which is one of these:
   workflow was bound`` (see
   `The run stopped when the allocation ended or the session closed`_).
 - ``the workflow ended without a result for the step, as when the step's runner is
-  killed on its node``. Slurm kills a step that runs out of memory or time, and Jobmon
-  tries it again, with more memory or runtime, up to the ``-m/--max-attempts``
-  limit. If the root is on a node's own disk, this is the cause
+  killed on its node``. Slurm kills a step that runs out of memory or time. With
+  ``-m/--max-attempts`` set above its default of 1, Jobmon tries it again, with more
+  memory or runtime, up to that limit. If the root is on a node's own disk, this is the cause
   too (see `Steps fail with no result when the pipeline's root is on /tmp`_).
 
 Each step's whole output, past the 64 KiB in the report and also up to the moment a

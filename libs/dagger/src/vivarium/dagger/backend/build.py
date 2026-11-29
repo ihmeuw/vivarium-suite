@@ -44,6 +44,10 @@ COLLECT_SIMULATION_SCRIPT = (
 )
 """The check a simulation step's command runs, found without importing the frontend."""
 
+STEP_SHELL: tuple[str, ...] = ("/bin/bash", "-o", "pipefail", "-c")
+"""The shell that runs a step's command, with the command as its last argument. With
+``pipefail`` a pipe fails when any part of it fails, not only its last command."""
+
 
 class TaskExited(SystemExit):
     """A task raised :class:`SystemExit`, as ``sys.exit`` does, while :func:`build` ran it.
@@ -103,7 +107,7 @@ def run_command(command: str, env: str | None) -> None:
 
 
 def run_command_with_bin_path(command: str, bin_path: str | None) -> None:
-    """Run ``command`` in a shell with the directories in ``bin_path`` first on ``PATH``.
+    """Run ``command`` under :data:`STEP_SHELL` with ``bin_path`` first on ``PATH``.
 
     This is :func:`run_command` after its env is resolved, for a caller that resolved the
     env elsewhere, such as a compute node running a step the controller planned. The
@@ -134,7 +138,7 @@ def run_command_with_bin_path(command: str, bin_path: str | None) -> None:
     """
     child_env = {**os.environ, COLLECT_SIMULATION_VARIABLE: str(COLLECT_SIMULATION_SCRIPT)}
     if bin_path is None:
-        subprocess.run(command, shell=True, check=True, env=child_env)
+        _run_in_step_shell(command, child_env)
         return
     env_bin = bin_path.split(":")[0]
     if not os.path.isdir(env_bin):
@@ -146,7 +150,16 @@ def run_command_with_bin_path(command: str, bin_path: str | None) -> None:
         )
     parts = [*bin_path.split(":"), os.environ.get("PATH", "")]
     path = ":".join(part for part in parts if part)
-    subprocess.run(command, shell=True, check=True, env={**child_env, "PATH": path})
+    _run_in_step_shell(command, {**child_env, "PATH": path})
+
+
+def _run_in_step_shell(command: str, env: Mapping[str, str]) -> None:
+    """Run ``command`` under :data:`STEP_SHELL`; a failure's ``cmd`` is ``command`` alone."""
+    try:
+        subprocess.run([*STEP_SHELL, command], check=True, env=env)
+    except subprocess.CalledProcessError as error:
+        error.cmd = command
+        raise
 
 
 def describe_exit(returncode: int) -> str:

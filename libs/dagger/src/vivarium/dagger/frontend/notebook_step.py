@@ -35,9 +35,7 @@ and ``ipykernel`` installed; the pipeline's own environment needs neither.
 
 The command makes the temporary kernelspec's directory with ``mktemp -d``, in
 ``$TMPDIR``, and removes it when the step's shell exits. The directory is left behind
-when the shell is stopped by SIGKILL. Where ``/bin/sh`` is dash, as on Ubuntu, it is
-also left behind after Ctrl-C, SIGTERM (for example at a Slurm time limit) or SIGHUP.
-The directory is small and safe to delete; a later run neither uses nor removes it.
+when the shell is stopped by SIGKILL. The directory is small and safe to delete; a later run neither uses nor removes it.
 
 The command, including every parameter value and path, is hashed with the step, so a
 changed parameter marks the step stale. Code identity defaults to always-stale, as for

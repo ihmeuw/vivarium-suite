@@ -23,7 +23,8 @@ pytask's configuration, so a build sets the bridge's keys there:
     A step's :attr:`~vivarium.dagger.backend.task.Task.resources` override them key by
     key. The default is an empty dict.
 ``jobmon_max_attempts``
-    How many times Jobmon tries each step. The default is :data:`DEFAULT_MAX_ATTEMPTS`.
+    How many times Jobmon tries each step. The default is :data:`DEFAULT_MAX_ATTEMPTS`,
+    one attempt, so a step that fails is not tried again.
 ``jobmon_resource_scales``
     How much Jobmon raises each named resource after a step fails for lack of it, as a
     fraction, such as ``{"memory": 0.5}``. The default, ``None``, keeps Jobmon's own,
@@ -123,7 +124,7 @@ LOCAL_ONLY_MODES: tuple[str, ...] = ("dry_run", "explain", "pdb", "trace")
 DEFAULT_CLUSTER = "slurm"
 """The Jobmon cluster that a build runs on when it does not set ``jobmon_cluster``."""
 
-DEFAULT_MAX_ATTEMPTS = 2
+DEFAULT_MAX_ATTEMPTS = 1
 """How many times Jobmon tries each step when a build does not set
 ``jobmon_max_attempts``."""
 
