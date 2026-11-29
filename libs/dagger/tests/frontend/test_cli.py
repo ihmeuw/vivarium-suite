@@ -2,12 +2,14 @@
 
 import ast
 import importlib.metadata
+import json
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import textwrap
 import traceback
 import uuid
 from collections.abc import Callable, Iterator
@@ -21,11 +23,20 @@ import pytest
 from click.testing import CliRunner, Result
 from pytask import TaskOutcome
 
+from tests.backend.file_snapshot import Snapshot, age_files, changed_files, snapshot_files
+from tests.backend.order_names import EIGHT
+from tests.frontend.fake_dot import install_fake_dot
 from tests.frontend.notebooks import broken_env, recorded_errors, write_source_notebook
 from tests.frontend.pipelines import stable_snapshot
+from tests.frontend.simulations import (
+    copy_simulation_example,
+    make_stub_env,
+    write_branches,
+    write_spec,
+)
 from vivarium.dagger.backend.nodes import file_node
 from vivarium.dagger.backend.task import Task
-from vivarium.dagger.backend.wiring import FileRegistry
+from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.cli import dagger
 from vivarium.dagger.frontend import cli as frontend_cli
 from vivarium.dagger.frontend import load_pipeline
@@ -740,14 +751,14 @@ def _forget_loaded_definitions(tmp_path: Path) -> Iterator[None]:
 # The command and its entry point
 
 
-def test_dagger_help_lists_run_preview_force_and_restart() -> None:
-    """'dagger --help' exits 0 and lists the subcommands run, preview, force and restart, and no others."""
+def test_dagger_help_lists_run_preview_force_restart_show_and_graph() -> None:
+    """'dagger --help' exits 0 and lists the subcommands run, preview, force, restart, show and graph, and no others."""
     result = _dagger("--help")
 
     assert result.exit_code == 0, _describe(result)
     _, _, commands = result.output.partition("Commands:")
     listed = set(re.findall(r"^  (\S+)", commands, flags=re.MULTILINE))
-    assert listed == {"run", "preview", "force", "restart"}
+    assert listed == {"run", "preview", "force", "restart", "show", "graph"}
 
 
 def test_the_dagger_console_script_resolves_to_the_click_group() -> None:
@@ -885,15 +896,17 @@ def test_a_failing_command_step_exits_one_and_gives_the_exit_status_not_the_comm
     assert "CalledProcessError" in result.stdout, result.stdout
 
 
-def test_an_interrupted_run_exits_130_and_says_rerunning_continues(tmp_path: Path) -> None:
-    """A step that raises KeyboardInterrupt makes 'dagger run' exit 130 and print that the run was interrupted and that running the same command again continues it."""
+def test_an_interrupted_run_exits_130_and_says_to_run_it_again(
+    tmp_path: Path,
+) -> None:
+    """A step that raises KeyboardInterrupt makes 'dagger run' exit 130 and print that the run was interrupted and to run the same command again to run the pipeline again."""
     path = _write_definition(tmp_path, _INTERRUPTED)
 
     result = _invoke("run", str(path))
 
     assert result.exit_code == 130, _describe(result)
     assert "Interrupted" in result.stderr
-    assert "run the same command again to continue" in result.stderr.lower()
+    assert "run the same command again to run the pipeline again" in result.stderr.lower()
 
 
 def test_a_step_that_raises_system_exit_makes_dagger_exit_nonzero(tmp_path: Path) -> None:
@@ -926,7 +939,7 @@ def test_pytask_stopping_without_a_recorded_error_exits_one_with_a_readable_mess
 
 
 def test_preview_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> None:
-    """'dagger preview -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per stale step, naming artifacts by key and code as "code of '<step>'", with no absolute path, then an '<n> of <m> steps would run.' line."""
+    """'dagger preview -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per stale step, naming files as "file '<key>'" and code as "code of '<step>'", with no absolute path, then an '<n> of <m> steps would run.' line."""
     path = _write_definition(tmp_path, _KEYED_CHAIN)
 
     result = _invoke("preview", str(path))
@@ -1112,7 +1125,7 @@ def test_a_missing_producer_exits_two_naming_the_step_and_the_key(tmp_path: Path
     assert "During handling of the above exception" not in errors
 
 
-def test_a_double_claimed_artifact_exits_two_naming_the_key_and_both_steps(
+def test_a_double_claimed_file_exits_two_naming_the_key_and_both_steps(
     tmp_path: Path,
 ) -> None:
     """Two python steps with different names and the same outputs key exit 2 when the Pipeline refuses the second, with a message naming the second step, the file key and the first step, before any build."""
@@ -1147,7 +1160,7 @@ def test_a_location_input_error_exits_two_and_prints_only_its_message(tmp_path: 
     result = _invoke("run", str(path))
 
     assert result.exit_code == 2, _describe(result)
-    assert "ethiopia: coverage.csv is missing" in result.stderr
+    assert "Location 'ethiopia': coverage.csv is missing" in result.stderr
     assert "Traceback" not in result.output
     assert not re.search(r"frames? hidden", result.output)
 
@@ -1292,7 +1305,7 @@ def test_every_command_in_the_docs_page_exits_zero(tmp_path: Path) -> None:
 def test_an_interrupt_while_loading_exits_130_with_the_verbs_message(
     tmp_path: Path, command: str
 ) -> None:
-    """A definition that raises KeyboardInterrupt at import exits 130 under run, preview and force (with a STEP), with no traceback; only run and force add that running the same command again continues."""
+    """A definition that raises KeyboardInterrupt at import exits 130 under run, preview and force (with a STEP), with no traceback; only run and force add to run the same command again to run the pipeline again."""
     path = _write_definition(tmp_path, _INTERRUPTED_WHILE_LOADING)
     steps: list[str] = ["a"] if command == "force" else []
 
@@ -1301,8 +1314,8 @@ def test_an_interrupt_while_loading_exits_130_with_the_verbs_message(
     assert result.exit_code == 130, _describe(result)
     assert result.stderr.startswith("Interrupted."), result.stderr
     assert "Traceback" not in result.stderr
-    continues = "run the same command again to continue" in result.stderr.lower()
-    assert continues == (command != "preview"), result.stderr
+    reruns = "run the same command again to run the pipeline again" in result.stderr.lower()
+    assert reruns == (command != "preview"), result.stderr
 
 
 def test_a_chained_definition_error_prints_each_exception_trimmed(tmp_path: Path) -> None:
@@ -2552,6 +2565,93 @@ def test_preview_of_the_several_outputs_example_names_each_missing_output(
     assert {"file 'children.csv'", "file 'adults.parquet'"} <= set(nodes), split.reasons
 
 
+# The notebook step example (MIC-7764)
+
+_NOTEBOOK_EXAMPLE = Path(__file__).parent / "notebook_example"
+"""The notebook step example, whose definition and notebook the docs page shows."""
+
+
+def _copy_notebook_example(directory: Path) -> Path:
+    """Copy the notebook example's definition and notebook to ``directory``; return the first."""
+    for name in ("pipeline.py", "summarize.ipynb"):
+        shutil.copy(_NOTEBOOK_EXAMPLE / name, directory)
+    return directory / "pipeline.py"
+
+
+@pytest.mark.usefixtures("jupyter_dirs")
+def test_the_notebook_example_runs_with_dagger_run_local(tmp_path: Path) -> None:
+    """'dagger run -c pipeline.py --local' on a copy of tests/frontend/notebook_example (pipeline.py and summarize.ipynb) in tmp_path exits 0; summary.csv holds the adult total of 70, and the executed notebook records no error and holds papermill's injected cell with the population file's path."""
+    definition = _copy_notebook_example(tmp_path)
+
+    result = _invoke("run", str(definition))
+
+    assert result.exit_code == 0, _describe(result)
+    summary = _example_product(tmp_path, "summary.csv").read_text().splitlines()
+    assert summary == ["adults", "70"]
+    executed = _example_product(tmp_path, "executed/summarize.ipynb")
+    assert recorded_errors(executed) == []
+    cells = json.loads(executed.read_text())["cells"]
+    [injected] = [
+        "".join(cell["source"])
+        for cell in cells
+        if "injected-parameters" in cell["metadata"].get("tags", [])
+    ]
+    assert str(_example_product(tmp_path, "population.csv").resolve()) in injected, injected
+
+
+def test_the_docs_page_shows_each_code_cell_of_the_notebook_example() -> None:
+    """Each code cell of tests/frontend/notebook_example/summarize.ipynb appears on docs/source/python_pipelines.rst verbatim, indented by three spaces as in a code block."""
+    page = _DOCS_PAGE.read_text()
+    notebook = json.loads((_NOTEBOOK_EXAMPLE / "summarize.ipynb").read_text())
+    sources = [
+        "".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code"
+    ]
+
+    assert len(sources) == 2
+    for source in sources:
+        assert textwrap.indent(source, "   ") in page, source
+
+
+_README = Path(__file__).parents[2] / "README.rst"
+"""The README, whose first Python code block is a pipeline definition."""
+
+
+def _readme_definition(directory: Path) -> Path:
+    """Write the README's definition to ``directory`` with its env set to this one."""
+    lines = _README.read_text().splitlines()
+    start = lines.index(".. code-block:: python") + 2
+    end = next(i for i in range(start, len(lines)) if lines[i] and not lines[i][0].isspace())
+    source = textwrap.dedent("\n".join(lines[start:end]))
+    assert source.count('MODEL_ENV = "my_model_env"') == 1, source
+    source = "import sys\n" + re.sub(
+        r'MODEL_ENV = "my_model_env".*', "MODEL_ENV = sys.prefix", source
+    )
+    directory.mkdir()
+    (directory / "model_spec.yaml").write_text("")
+    (directory / "branches.yaml").write_text("")
+    write_source_notebook(
+        directory / "report.ipynb", "adults = None\nsimulation = None\nreport = None"
+    )
+    path = directory / "pipeline.py"
+    path.write_text(source)
+    return path
+
+
+def test_the_readme_definition_loads_previews_and_runs_until_adults(tmp_path: Path) -> None:
+    """The README's pipeline definition, with its env set to this one, previews its four steps, and 'dagger run --local --until adults' writes adults.csv without the 0-14 row."""
+    path = _readme_definition(tmp_path / "readme")
+
+    preview = _invoke("preview", str(path))
+    run = _invoke("run", str(path), "--until", "adults")
+
+    assert preview.exit_code == 0, _describe(preview)
+    planned = [line.split()[1].rstrip(":") for line in preview.stdout.splitlines()[:4]]
+    assert planned == ["population", "adults", "sims/model", "report"], preview.stdout
+    assert run.exit_code == 0, _describe(run)
+    adults = (tmp_path / "readme" / "output" / "example" / "adults.csv").read_text()
+    assert "0-14" not in adults and "15-64,55" in adults, adults
+
+
 # The Pipeline builder (MIC-7805, MIC-7810)
 
 _BUILDER_HEADER = (
@@ -2741,3 +2841,1249 @@ def test_dagger_preview_run_and_force_of_a_definition_that_returns_its_pipeline_
 
     assert forced.exit_code == 0, _describe(forced)
     assert _calls(tmp_path)[2:3] == ["a"]
+
+
+# Errors and terminal output (MIC-7848)
+
+_FIRST_BAD_VALUE = 'raise ValueError("bad value 0")'
+_SECOND_BAD_VALUE = 'raise ValueError("bad value 1")'
+
+_GROUP_WHILE_LOADING = f"""
+def first_check():
+    {_FIRST_BAD_VALUE}
+
+
+def second_check():
+    {_SECOND_BAD_VALUE}
+
+
+def failures(*checks):
+    errors = []
+    for check in checks:
+        try:
+            check()
+        except ValueError as error:
+            errors.append(error)
+    return errors
+
+
+def pipeline():
+    raise ExceptionGroup("two checks failed", failures(first_check, second_check))
+"""
+"""A definition whose pipeline() raises an ExceptionGroup of the ValueErrors that two
+checks raised, each on its own line."""
+
+_INNER_BAD_TYPE = 'raise TypeError("bad inner type")'
+_OUTER_BAD_VALUE = 'raise ValueError("bad outer value")'
+
+_NESTED_GROUP_WHILE_LOADING = f"""
+def caught(check):
+    try:
+        check()
+    except Exception as error:
+        return error
+
+
+def inner_check():
+    {_INNER_BAD_TYPE}
+
+
+def outer_check():
+    {_OUTER_BAD_VALUE}
+
+
+def inner_checks():
+    raise ExceptionGroup("inner checks failed", [caught(inner_check)])
+
+
+def pipeline():
+    raise ExceptionGroup("outer checks failed", [caught(outer_check), caught(inner_checks)])
+"""
+"""A definition whose pipeline() raises an ExceptionGroup of a ValueError and an inner
+ExceptionGroup that holds a TypeError."""
+
+
+def _shown_frames(errors: str) -> list[str]:
+    """Return the ``File`` lines of a traceback, including an exception group's."""
+    return [line for line in errors.splitlines() if line.lstrip(" |").startswith('File "')]
+
+
+def _assert_no_framework_frames(errors: str, path: Path) -> None:
+    """Assert that ``errors`` shows a frame of ``path`` and no framework frame."""
+    frames = _shown_frames(errors)
+    assert any(path.name in line for line in frames), errors
+    for line in frames:
+        assert not any(part in line for part in _FRAMEWORK_FILES), line
+        assert "vivarium/dagger/" not in line, line
+
+
+def _with_closed_stdout(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run the installed dagger script with ``args``, its stdout a pipe that no one reads."""
+    script = Path(sys.executable).parent / "dagger"
+    assert script.is_file(), f"No dagger console script next to {sys.executable}."
+    read_end, write_end = os.pipe()
+    # Closing the read end first makes every write to stdout fail, as it does once a
+    # reader such as 'head -1' has exited, without depending on when the reader exits.
+    os.close(read_end)
+    try:
+        return subprocess.run(
+            [str(script), *args],
+            cwd=directory,
+            stdout=write_end,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=300,
+        )
+    finally:
+        os.close(write_end)
+
+
+def test_an_exception_group_raised_while_loading_shows_each_sub_exception(
+    tmp_path: Path,
+) -> None:
+    """A definition that raises ExceptionGroup('two checks failed', [ValueError('bad value 0'), ValueError('bad value 1')]) while it loads makes 'dagger preview -c' exit 2; stderr shows the group's message, both sub-exceptions' types and messages and the user lines that raised them, and no framework frames."""
+    path = _write_definition(tmp_path, _GROUP_WHILE_LOADING)
+
+    result = _invoke("preview", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    errors = result.stderr
+    assert "two checks failed" in errors, errors
+    assert _in_order(errors, _FIRST_BAD_VALUE, "ValueError: bad value 0"), errors
+    assert _in_order(errors, _SECOND_BAD_VALUE, "ValueError: bad value 1"), errors
+    _assert_no_framework_frames(errors, path)
+
+
+def test_a_nested_exception_group_shows_the_inner_groups_sub_exceptions(
+    tmp_path: Path,
+) -> None:
+    """A definition whose ExceptionGroup holds a second ExceptionGroup makes 'dagger preview -c' show the inner group's sub-exceptions' types and messages as well as the outer ones."""
+    path = _write_definition(tmp_path, _NESTED_GROUP_WHILE_LOADING)
+
+    result = _invoke("preview", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    errors = result.stderr
+    assert "outer checks failed" in errors, errors
+    assert "inner checks failed" in errors, errors
+    assert _in_order(errors, _OUTER_BAD_VALUE, "ValueError: bad outer value"), errors
+    assert _in_order(errors, _INNER_BAD_TYPE, "TypeError: bad inner type"), errors
+    _assert_no_framework_frames(errors, path)
+
+
+def test_run_local_with_a_closed_stdout_exits_one_without_blaming_the_build(
+    tmp_path: Path,
+) -> None:
+    """'dagger run -c <definition> --local' run in a subprocess whose stdout is a pipe with its read end closed exits with status 1, and its stderr contains neither 'The build exited' nor "Could not read or write the pipeline's state"."""
+    path = _write_definition(tmp_path, _PASSES)
+
+    completed = _with_closed_stdout(tmp_path, "run", "-c", str(path), "--local")
+
+    assert completed.returncode == 1, completed.stderr
+    assert "The build exited" not in completed.stderr, completed.stderr
+    assert (
+        "Could not read or write the pipeline's state" not in completed.stderr
+    ), completed.stderr
+
+
+def test_preview_with_a_closed_stdout_exits_one_without_blaming_the_build(
+    tmp_path: Path,
+) -> None:
+    """'dagger preview -c <definition>' run in a subprocess whose stdout is a pipe with its read end closed exits with status 1, and its stderr contains neither 'The build exited' nor "Could not read or write the pipeline's state"."""
+    path = _write_definition(tmp_path, _PASSES)
+
+    completed = _with_closed_stdout(tmp_path, "preview", "-c", str(path))
+
+    assert completed.returncode == 1, completed.stderr
+    assert "The build exited" not in completed.stderr, completed.stderr
+    assert (
+        "Could not read or write the pipeline's state" not in completed.stderr
+    ), completed.stderr
+
+
+def test_help_shows_no_rst_double_backticks() -> None:
+    """'dagger --help' and '--help' for each of run, preview, force, restart, show and graph print no double backtick (``)."""
+    commands: list[list[str]] = [
+        [],
+        ["run"],
+        ["preview"],
+        ["force"],
+        ["restart"],
+        ["show"],
+        ["graph"],
+    ]
+    for command in commands:
+        result = _dagger(*command, "--help")
+
+        assert result.exit_code == 0, (command, _describe(result))
+        assert "``" not in result.output, (command, result.output)
+
+
+# Step order
+
+
+_OUT_OF_ORDER = (
+    "Step 'consumer' depends on step 'producer', which comes after it; add step "
+    "'producer' before step 'consumer'."
+)
+"""The message for the step 'consumer' that is added before the step 'producer' it depends on."""
+
+_CONSUMER_FIRST = (
+    _HEADER
+    + """
+
+def command(name, run, inputs, outputs):
+    return Task(name=name, run=run, inputs=inputs, outputs=outputs, resources={}, env=None)
+
+
+def pipeline():
+    a, b = HERE / "a.txt", HERE / "b.txt"
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_task(
+        command("consumer", f"cp {a} {b}", {"source": file_node(a)}, {"target": file_node(b)})
+    )
+    p.add_task(command("producer", f"touch {a}", {}, {"target": file_node(a)}))
+    return p
+"""
+)
+"""A definition that adds with add_task the hand-built command step 'consumer', which reads
+a.txt beside the definition, and then 'producer', which writes a.txt."""
+
+_EIGHT_INDEPENDENT = f"""\
+from pathlib import Path
+
+from vivarium.dagger.frontend import Pipeline
+
+HERE = Path(__file__).resolve().parent
+
+
+def pipeline():
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    for name in {EIGHT!r}:
+        p.add_command_step("touch {{out}}", outputs={{"out": f"{{name}}.txt"}}, name=name)
+    return p
+"""
+"""A definition of the independent command steps of ``EIGHT``, added in that order."""
+
+_FAILED_AND_BLOCKED = """\
+from pathlib import Path
+
+from vivarium.dagger.frontend import Pipeline
+
+HERE = Path(__file__).resolve().parent
+
+PAIRS = (
+    ("zulu_fails", "yankee_down"),
+    ("alpha_fails", "xray_down"),
+    ("mike_fails", "charlie_down"),
+    ("bravo_fails", "delta_down"),
+)
+
+
+def pipeline():
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    for fails, down in PAIRS:
+        p.add_command_step("exit 1", outputs={"out": f"{fails}.txt"}, name=fails)
+        p.add_command_step(
+            "cp {src} {out}",
+            inputs={"src": f"{fails}.txt"},
+            outputs={"out": f"{down}.txt"},
+            name=down,
+        )
+    return p
+"""
+"""A definition of four command steps that run 'exit 1', each followed by a step that reads
+its output: zulu_fails, yankee_down, alpha_fails, xray_down, mike_fails, charlie_down,
+bravo_fails, delta_down."""
+
+
+def test_run_exits_two_for_a_step_added_before_the_step_it_depends_on(tmp_path: Path) -> None:
+    """'dagger run --local' on a definition that adds with add_task the hand-built command step 'consumer', which reads a.txt beside the definition, and then 'producer', which writes a.txt, exits 2; stderr has "Step 'consumer' depends on step 'producer', which comes after it; add step 'producer' before step 'consumer'." and no step ran, so a.txt does not exist."""
+    path = _write_definition(tmp_path, _CONSUMER_FIRST)
+
+    result = _invoke("run", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    assert _OUT_OF_ORDER in result.stderr, result.stderr
+    assert not (tmp_path / "a.txt").exists()
+
+
+def test_preview_exits_two_for_a_step_added_before_the_step_it_depends_on(
+    tmp_path: Path,
+) -> None:
+    """'dagger preview' on a definition that adds with add_task the hand-built command step 'consumer', which reads a.txt beside the definition, and then 'producer', which writes a.txt, exits 2; stderr has "Step 'consumer' depends on step 'producer', which comes after it; add step 'producer' before step 'consumer'." and stdout has no plan line."""
+    path = _write_definition(tmp_path, _CONSUMER_FIRST)
+
+    result = _invoke("preview", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    assert _OUT_OF_ORDER in result.stderr, result.stderr
+    assert not any(_PLAN_LINE.fullmatch(line) for line in _plan(result)), result.stdout
+
+
+def test_preview_prints_the_plan_in_definition_order(tmp_path: Path) -> None:
+    """'dagger preview' on a definition of the independent steps zeta, alpha, mike, bravo, yankee, charlie, xray, delta, added in that order, exits 0, prints its eight 'run <step>' lines in that order, and ends with the line '8 of 8 steps would run.' as its last line."""
+    path = _write_definition(tmp_path, _EIGHT_INDEPENDENT)
+
+    result = _invoke("preview", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    assert _would_run(result) == list(EIGHT), result.stdout
+    assert _plan(result)[-1] == "8 of 8 steps would run.", result.stdout
+
+
+def test_run_prints_failed_steps_and_blocked_steps_in_definition_order(
+    tmp_path: Path,
+) -> None:
+    """'dagger run --local' on a definition that adds eight command steps in this order, zulu_fails, yankee_down (reads the output of zulu_fails), alpha_fails, xray_down (reads the output of alpha_fails), mike_fails, charlie_down (reads the output of mike_fails), bravo_fails, delta_down (reads the output of bravo_fails), in which each *_fails step runs 'exit 1', exits 1; the lines of stderr that, once click's "Error: " prefix is removed, start with "Step '" and contain "failed" name zulu_fails, alpha_fails, mike_fails, bravo_fails in that order, and stderr has "Not run because an upstream step failed: 'yankee_down', 'xray_down', 'charlie_down', 'delta_down'.", which is the order of the definition and not the order the steps ran in."""
+    path = _write_definition(tmp_path, _FAILED_AND_BLOCKED)
+
+    result = _invoke("run", str(path))
+
+    assert result.exit_code == 1, _describe(result)
+    # click starts the first line of the error with "Error: ".
+    lines = [line.removeprefix("Error: ") for line in result.stderr.splitlines()]
+    failed = [
+        line.split("'")[1] for line in lines if line.startswith("Step '") and "failed" in line
+    ]
+    assert failed == ["zulu_fails", "alpha_fails", "mike_fails", "bravo_fails"], result.stderr
+    blocked = "'yankee_down', 'xray_down', 'charlie_down', 'delta_down'"
+    assert (
+        f"Not run because an upstream step failed: {blocked}." in result.stderr
+    ), result.stderr
+
+
+# Outputs stay inside the run
+
+
+_ESCAPING = (
+    _HEADER
+    + """
+
+def pipeline():
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_python_step(frame, inputs={}, outputs="../escaped.csv", name="escape")
+    return p
+"""
+)
+"""A definition whose python step 'escape' writes '../escaped.csv', outside the run."""
+
+
+def test_run_exits_two_for_an_output_that_leaves_the_run(tmp_path: Path) -> None:
+    """'dagger run --local' of a definition whose python step has output '../escaped.csv' exits 2, prints the step name and the outside message, and writes no file outside the run's output directory."""
+    path = _write_definition(tmp_path, _ESCAPING)
+    registry = FileRegistry(tmp_path / "out", "run1")
+    with pytest.raises(WiringError) as outside:
+        registry.register_output("../escaped.csv")
+
+    result = _invoke("run", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    assert f"Step 'escape': {outside.value}" in result.stderr, result.stderr
+    assert not registry.path_for("../escaped.csv").exists()
+    assert not (tmp_path / "state").exists()
+
+
+# A preview writes nothing under the state root
+
+
+def test_dagger_preview_of_a_pipeline_that_has_run_changes_no_state_file(
+    tmp_path: Path,
+) -> None:
+    """'dagger run --local' of a definition, then 'dagger preview' of it: every file under the pipeline's state root keeps its bytes and modification time."""
+    path = _write_definition(tmp_path, _CHAIN)
+    state = tmp_path / "state"
+    ran = _invoke("run", str(path))
+    assert ran.exit_code == 0, _describe(ran)
+    age_files(state)
+    before = snapshot_files(state)
+
+    result = _invoke("preview", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    assert before, f"'dagger run' wrote nothing under {state}"
+    assert changed_files(before, snapshot_files(state)) == []
+
+
+# dagger show
+
+_PYTHON_THEN_COMMAND = (
+    _HEADER
+    + """
+
+def pipeline():
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_python_step(frame, inputs={}, outputs="population.parquet", name="population")
+    p.add_command_step(
+        "cp {source} {target}",
+        inputs={"source": "population.parquet"},
+        outputs={"target": "copy.parquet"},
+        env=sys.prefix,
+        name="copy",
+    )
+    return p
+"""
+)
+"""A definition of the python step 'population', which calls ``frame`` and writes
+'population.parquet', then the command step 'copy' with the env ``sys.prefix``, which copies
+that file to 'copy.parquet'."""
+
+_READS_A_ROOT_INPUT = (
+    _HEADER
+    + """
+
+def pipeline():
+    p = Pipeline(
+        HERE / "out",
+        "run1",
+        root_inputs={"raw.parquet": HERE / "raw.parquet"},
+        state=HERE / "state",
+    )
+    p.add_python_step(
+        plus_one, inputs={"path": "raw.parquet"}, outputs="next.parquet", name="next"
+    )
+    return p
+"""
+)
+"""A definition of the python step 'next', which reads the root input 'raw.parquet' beside the
+definition under the name 'path'."""
+
+_RUNS_A_NOTEBOOK = (
+    _HEADER
+    + """
+
+def pipeline():
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_notebook_step(
+        HERE / "summarize.ipynb",
+        executed="executed/summarize.ipynb",
+        env=sys.prefix,
+        name="summarize",
+    )
+    return p
+"""
+)
+"""A definition of the notebook step 'summarize', which runs summarize.ipynb beside the
+definition under the env ``sys.prefix``."""
+
+_SPLITS = (
+    _HEADER
+    + """
+
+def split():
+    return {"a": frame(), "b": frame()}
+
+
+def pipeline():
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_python_step(frame, inputs={}, outputs="population.parquet", name="population")
+    p.add_python_step(split, inputs={}, outputs={"a": "a.csv", "b": "b.csv"}, name="split")
+    return p
+"""
+)
+"""A definition of the single-output python step 'population' and the python step 'split',
+whose outputs map 'a' to 'a.csv' and 'b' to 'b.csv'."""
+
+
+def _blocks(result: Result) -> list[list[str]]:
+    """Return the blocks ``dagger show`` wrote to standard output, each as its lines."""
+    text = result.stdout.strip("\n")
+    if not text:
+        return []
+    return [block.split("\n") for block in text.split("\n\n")]
+
+
+def _block(result: Result, step: str) -> list[str]:
+    """Return the one block ``dagger show`` wrote for ``step``."""
+    found = [block for block in _blocks(result) if block[0].startswith(f"Step '{step}' (")]
+    assert len(found) == 1, result.stdout
+    return found[0]
+
+
+# The 2-space indent, the 6-character label and one space.
+_CONTINUED = " " * 9
+"""The indent of each further line of a step's command, below its ``runs`` line."""
+
+
+def _runs_line(block: list[str]) -> str:
+    """Return the one ``runs`` line of ``block`` joined with its continuation lines."""
+    starts = [index for index, line in enumerate(block) if line.startswith("  runs   ")]
+    assert len(starts) == 1, block
+    lines = [block[starts[0]]]
+    for line in block[starts[0] + 1 :]:
+        if not line.startswith(_CONTINUED):
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _run_output(directory: Path) -> Path:
+    """Return the run's output directory for a definition in ``directory``."""
+    return directory.resolve() / "out" / "run1"
+
+
+def test_show_prints_each_step_in_definition_order_with_its_files_and_command(
+    tmp_path: Path,
+) -> None:
+    """'dagger show -c def.py' of a definition with a python step, then a command step with an env that reads its output, exits 0 and prints one block per step in definition order: "Step '<name>' (python step)" with its output line and a "calls <module>:<qualname>" line, then "Step '<name>' (command step, env <env>)" with an input line naming the python step's key and absolute path, an output line, and a "runs" line holding the filled-in shell command with absolute paths; blocks are separated by one blank line."""
+    path = _write_definition(tmp_path, _PYTHON_THEN_COMMAND)
+    population = _run_output(tmp_path) / "population.parquet"
+    copy = _run_output(tmp_path) / "copy.parquet"
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    assert "\n\n\n" not in result.stdout, result.stdout
+    blocks = _blocks(result)
+    assert len(blocks) == 2, result.stdout
+    # A file loaded by load_pipeline is imported as a module named by its stem.
+    assert blocks[0] == [
+        "Step 'population' (python step)",
+        f"  output 'population.parquet' at {population}",
+        f"  calls  {path.stem}:frame",
+    ], result.stdout
+    assert blocks[1][:3] == [
+        f"Step 'copy' (command step, env {sys.prefix})",
+        f"  input  source: 'population.parquet' at {population}",
+        f"  output target: 'copy.parquet' at {copy}",
+    ], result.stdout
+    assert blocks[1][3:4] and blocks[1][3].startswith("  runs   "), result.stdout
+    runs = _runs_line(blocks[1])
+    assert "cp " in runs, runs
+    assert str(population) in runs, runs
+    assert str(copy) in runs, runs
+
+
+def test_show_labels_a_root_input_by_its_key_and_path(tmp_path: Path) -> None:
+    """A step that reads a declared root input shows an input line "<name>: '<key>' at <absolute path>" for it."""
+    raw = tmp_path.resolve() / "raw.parquet"
+    raw.write_bytes(b"")
+    path = _write_definition(tmp_path, _READS_A_ROOT_INPUT)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    assert f"  input  path: 'raw.parquet' at {raw}" in _block(result, "next"), result.stdout
+
+
+def test_show_prints_a_notebook_step_with_its_source_executed_notebook_and_command(
+    tmp_path: Path,
+) -> None:
+    """A notebook step's block reads "(notebook step, env <env>)" and has an input line "notebook: <source path>", an output line "executed: '<key>' at <path>", and a "runs" line holding its papermill command."""
+    source = write_source_notebook(tmp_path / "summarize.ipynb").resolve()
+    executed = _run_output(tmp_path) / "executed" / "summarize.ipynb"
+    path = _write_definition(tmp_path, _RUNS_A_NOTEBOOK)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    block = _block(result, "summarize")
+    assert block[0] == f"Step 'summarize' (notebook step, env {sys.prefix})", result.stdout
+    assert f"  input  notebook: {source}" in block, result.stdout
+    assert (
+        f"  output executed: 'executed/summarize.ipynb' at {executed}" in block
+    ), result.stdout
+    runs = _runs_line(block)
+    assert "papermill" in runs, runs
+    assert str(source) in runs, runs
+    assert str(executed) in runs, runs
+
+
+def test_show_prints_a_simulation_step_with_its_run_directory_and_command(
+    tmp_path: Path,
+) -> None:
+    """A simulation step's block has input lines "spec: <path>" and "branches: <path>", an output line "run directory '<key>' at <path>" with no name, and a "runs" line holding its psimulate command."""
+    env = make_stub_env(tmp_path / "env")
+    path = copy_simulation_example(tmp_path / "example", env)
+    directory = path.parent.resolve()
+    spec = directory / "toy_model.yaml"
+    branches = directory / "branches.yaml"
+    run_directory = directory / "output" / "example" / "sims" / "toy"
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    block = _block(result, "sims/toy")
+    assert f"  input  spec: {spec}" in block, result.stdout
+    assert f"  input  branches: {branches}" in block, result.stdout
+    assert f"  output run directory 'sims/toy' at {run_directory}" in block, result.stdout
+    runs = _runs_line(block)
+    assert f"psimulate run -M {spec} -B {branches}" in runs, runs
+
+
+def test_show_names_a_task_added_with_add_task(tmp_path: Path) -> None:
+    """A task added with add_task is shown as "Step '<name>' (task added with add_task)" with its inputs and outputs."""
+    path = _write_definition(tmp_path, _UNREGISTERED)
+    source = tmp_path.resolve() / "source.txt"
+    target = tmp_path.resolve() / "target.txt"
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    block = _block(result, "copy")
+    assert block[0] == "Step 'copy' (task added with add_task)", result.stdout
+    assert f"  input  source: {source}" in block, result.stdout
+    assert f"  output target: {target}" in block, result.stdout
+
+
+def test_show_leaves_out_the_env_of_a_step_without_one(tmp_path: Path) -> None:
+    """The header of a step without an env (a python step) has no ", env" part."""
+    path = _write_definition(tmp_path, _KEYED_CHAIN)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    assert _block(result, "a")[0] == "Step 'a' (python step)", result.stdout
+
+
+def test_show_names_each_output_of_a_python_step_with_a_mapping(tmp_path: Path) -> None:
+    """A python step with outputs={'a': 'a.csv', 'b': 'b.csv'} shows the output lines "a: 'a.csv' at <path>" and "b: 'b.csv' at <path>", while a single-output python step's output line has no name."""
+    path = _write_definition(tmp_path, _SPLITS)
+    out = _run_output(tmp_path)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    split = _block(result, "split")
+    assert f"  output a: 'a.csv' at {out / 'a.csv'}" in split, result.stdout
+    assert f"  output b: 'b.csv' at {out / 'b.csv'}" in split, result.stdout
+    single = [line for line in _block(result, "population") if line.startswith("  output ")]
+    assert single == [
+        f"  output 'population.parquet' at {out / 'population.parquet'}"
+    ], result.stdout
+
+
+def test_show_prints_only_the_named_steps_in_definition_order(tmp_path: Path) -> None:
+    """'dagger show -c def.py b a' of a definition adding a, b and c prints the blocks of a and then b, and no block for c."""
+    path = _write_definition(tmp_path, _KEYED_CHAIN)
+
+    result = _invoke("show", str(path), "b", "a")
+
+    assert result.exit_code == 0, _describe(result)
+    headers = [block[0] for block in _blocks(result)]
+    assert headers == ["Step 'a' (python step)", "Step 'b' (python step)"], result.stdout
+
+
+def test_show_selects_a_step_whose_name_has_a_slash(tmp_path: Path) -> None:
+    """'dagger show -c def.py sims/toy' prints the block of the step named 'sims/toy'."""
+    path = copy_simulation_example(tmp_path / "example", make_stub_env(tmp_path / "env"))
+
+    result = _invoke("show", str(path), "sims/toy")
+
+    assert result.exit_code == 0, _describe(result)
+    blocks = _blocks(result)
+    assert len(blocks) == 1, result.stdout
+    assert blocks[0][0].startswith("Step 'sims/toy' ("), result.stdout
+
+
+def test_show_of_an_unknown_step_exits_two_naming_the_valid_steps(tmp_path: Path) -> None:
+    """'dagger show -c def.py nope' exits 2, its error output names 'nope' and the valid step names, and nothing is printed to standard output."""
+    path = _write_definition(tmp_path, _KEYED_CHAIN)
+
+    result = _invoke("show", str(path), "nope")
+
+    assert result.exit_code == 2, _describe(result)
+    assert "'nope'" in result.stderr, result.stderr
+    assert "Valid steps: 'a', 'b', 'c'." in result.stderr, result.stderr
+    assert result.stdout == "", result.stdout
+
+
+def test_show_of_a_definition_that_raises_exits_two_as_preview_does(tmp_path: Path) -> None:
+    """For a definition whose pipeline function raises, 'dagger show' exits 2 with the same error output as 'dagger preview' of that definition."""
+    path = _write_definition(tmp_path, _RAISES["function"])
+    previewed = _invoke("preview", str(path))
+    assert previewed.exit_code == 2, _describe(previewed)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    assert result.stderr == previewed.stderr
+
+
+def test_show_writes_nothing(tmp_path: Path) -> None:
+    """'dagger show' of a definition that never ran leaves its state root and outputs absent; after 'dagger run --local' of it, 'dagger show' leaves every file under the state root with the same bytes and modification time."""
+    path = _write_definition(tmp_path, _KEYED_CHAIN)
+    state = tmp_path / "state"
+
+    fresh = _invoke("show", str(path))
+
+    assert fresh.exit_code == 0, _describe(fresh)
+    assert not state.exists()
+    assert not any(_product(tmp_path, step).exists() for step in _CHAIN_STEPS)
+
+    ran = _invoke("run", str(path))
+    assert ran.exit_code == 0, _describe(ran)
+    age_files(state)
+    before = snapshot_files(state)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    assert before, f"'dagger run' wrote nothing under {state}"
+    assert changed_files(before, snapshot_files(state)) == []
+
+
+_DOCS_PAGE = Path(__file__).parents[2] / "docs" / "source" / "python_pipelines.rst"
+"""The docs page on Python pipelines, which shows the examples' samples and notebook cells."""
+
+_DOCS_ROOT = "/home/user/model"
+"""The folder the docs page shows the example's paths under."""
+
+_CALLABLE_WITH_A_VALUE = (
+    _HEADER
+    + """
+import pytask
+
+
+def pipeline():
+    task = Task(
+        name="threshold",
+        run=lambda threshold: None,
+        inputs={"threshold": pytask.PythonNode(name="threshold_value", value=3)},
+        outputs={"product": file_node(HERE / "made.txt")},
+        resources={},
+        env=None,
+    )
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_task(task)
+    return p
+"""
+)
+"""A definition of the hand-built task 'threshold', whose run is a lambda and whose input
+'threshold' is a PythonNode named 'threshold_value'."""
+
+_SIMULATION_WITH_AN_ARTIFACT = (
+    _HEADER
+    + """
+
+def pipeline():
+    p = Pipeline(
+        HERE / "out",
+        "run1",
+        root_inputs={"artifact.hdf": HERE / "artifact.hdf"},
+        state=HERE / "state",
+    )
+    p.add_simulation_step(
+        spec=HERE / "model.yaml",
+        branches=HERE / "branches.yaml",
+        outputs="sims/toy",
+        env=sys.prefix,
+        options={"project": "proj_simscience"},
+        artifact="artifact.hdf",
+    )
+    return p
+"""
+)
+"""A definition of the simulation step 'sims/toy', given the root input 'artifact.hdf' as its
+artifact, with model.yaml and branches.yaml beside the definition."""
+
+
+def _show_sample() -> str:
+    """Return the literal block after "adults`` prints::" on the docs page, dedented."""
+    lines = _DOCS_PAGE.read_text().splitlines()
+    starts = [index for index, line in enumerate(lines) if line.endswith("adults`` prints::")]
+    assert len(starts) == 1, f"no single 'adults`` prints::' line in {_DOCS_PAGE}"
+    sample: list[str] = []
+    for line in lines[starts[0] + 1 :]:
+        if line.strip() and not line.startswith(" "):
+            break
+        sample.append(line)
+    return textwrap.dedent("\n".join(sample)).strip("\n")
+
+
+def test_show_prints_the_docs_sample_for_the_command_example(tmp_path: Path) -> None:
+    """'dagger show -c pipeline.py adults' on a copy of tests/frontend/command_example prints the sample on the docs page, with the sample's folder replaced by the copy's and its env by sys.prefix."""
+    definition = _copy_command_example(tmp_path)
+    sample = _show_sample()
+    header = re.search(r"^Step 'adults' \(command step, env (.+)\)$", sample, re.MULTILINE)
+    assert header, sample
+    expected = sample.replace(header.group(1), sys.prefix).replace(
+        _DOCS_ROOT, str(tmp_path.resolve())
+    )
+
+    result = _invoke("show", str(definition), "adults")
+
+    assert result.exit_code == 0, _describe(result)
+    assert result.stdout.strip("\n") == expected
+
+
+def test_show_of_a_hand_built_task_with_a_callable_and_a_non_path_node(
+    tmp_path: Path,
+) -> None:
+    """A task added with add_task whose run is a lambda and whose input is a PythonNode named 'threshold_value' shows a non-empty "calls" line and an input line ending with the node's name."""
+    path = _write_definition(tmp_path, _CALLABLE_WITH_A_VALUE)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    block = _block(result, "threshold")
+    calls = [line for line in block if line.startswith("  calls  ")]
+    assert len(calls) == 1 and calls[0].removeprefix("  calls  ").strip(), result.stdout
+    inputs = [line for line in block if line.startswith("  input  ")]
+    assert any(line.endswith("threshold_value") for line in inputs), result.stdout
+
+
+def test_show_names_a_simulations_artifact_input(tmp_path: Path) -> None:
+    """A simulation step given artifact= the key of a root input shows an input line starting "  input  artifact: "."""
+    write_spec(tmp_path / "model.yaml")
+    write_branches(tmp_path / "branches.yaml")
+    (tmp_path / "artifact.hdf").write_bytes(b"")
+    path = _write_definition(tmp_path, _SIMULATION_WITH_AN_ARTIFACT)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    block = _block(result, "sims/toy")
+    assert any(line.startswith("  input  artifact: ") for line in block), result.stdout
+
+
+# dagger graph (MIC-7765)
+
+_PIPELINE_EXAMPLE = Path(__file__).parent / "pipeline_example"
+"""The three-step pipeline example, whose definition the docs page includes."""
+
+_GRAPH_TEXT_EXTENSIONS = (".mmd", ".md", ".dot", ".gv")
+"""The extensions 'dagger graph' writes as text."""
+
+_GRAPH_EXTENSIONS = (*_GRAPH_TEXT_EXTENSIONS, ".svg", ".png", ".pdf")
+"""Every extension 'dagger graph' accepts."""
+
+
+def _copy_pipeline_example(directory: Path) -> Path:
+    """Copy the pipeline example's definition to ``directory``; return the copy."""
+    return Path(shutil.copy(_PIPELINE_EXAMPLE / "pipeline.py", directory))
+
+
+def _literal_block(text: str, intro: str) -> str:
+    """Return the literal block after the one line of ``text`` ending ``intro``, dedented.
+
+    The block ends at the first line that is not blank and not indented, and the text
+    returned ends with one newline.
+    """
+    lines = text.splitlines()
+    starts = [index for index, line in enumerate(lines) if line.rstrip().endswith(intro)]
+    assert len(starts) == 1, f"no single line ending {intro!r}"
+    block: list[str] = []
+    for line in lines[starts[0] + 1 :]:
+        if line.strip() and not line.startswith(" "):
+            break
+        block.append(line)
+    return textwrap.dedent("\n".join(block)).strip("\n") + "\n"
+
+
+def _graph_docs_sample() -> str:
+    """Return the Mermaid sample on the docs page, after "``graph.mmd`` holds::"."""
+    sample = _literal_block(_DOCS_PAGE.read_text(), "``graph.mmd`` holds::")
+    assert sample.startswith("flowchart LR\n"), sample
+    return sample
+
+
+def _graph_dot_sample() -> str:
+    """Return the DOT text that the frontend.drawing module docstring gives for the example."""
+    module = importlib.import_module("vivarium.dagger.frontend.drawing")
+    sample = _literal_block(module.__doc__ or "", "the DOT text is::")
+    assert sample.startswith("digraph pipeline {\n"), sample
+    return sample
+
+
+def _without_bytecode(snapshot: Snapshot) -> Snapshot:
+    """Return ``snapshot`` without the bytecode cache that importing a definition writes."""
+    return {path: entry for path, entry in snapshot.items() if "__pycache__" not in path}
+
+
+def _names_extension(text: str, extension: str) -> bool:
+    """Return whether ``text`` holds ``extension`` not followed by a word character."""
+    return re.search(rf"{re.escape(extension)}(?!\w)", text) is not None
+
+
+def test_graph_writes_the_mermaid_file_of_the_docs_sample_for_the_pipeline_example(
+    tmp_path: Path,
+) -> None:
+    """'dagger graph -c pipeline.py graph.mmd' on a copy of tests/frontend/pipeline_example exits 0, prints nothing, and writes graph.mmd whose text is exactly the sample under "Drawing a pipeline's graph" on docs/source/python_pipelines.rst, dedented, with a final newline."""
+    definition = _copy_pipeline_example(tmp_path)
+    target = tmp_path / "graph.mmd"
+
+    result = _invoke("graph", str(definition), str(target))
+
+    assert result.exit_code == 0, _describe(result)
+    assert result.stdout == "", result.stdout
+    assert result.stderr == "", result.stderr
+    assert target.read_text() == _graph_docs_sample()
+
+
+def test_graph_writes_dot_text_for_a_dot_file(tmp_path: Path) -> None:
+    """'dagger graph -c pipeline.py graph.dot' on a copy of the pipeline example writes the DOT text that the frontend.graph module docstring gives for that example."""
+    definition = _copy_pipeline_example(tmp_path)
+    target = tmp_path / "graph.dot"
+
+    result = _invoke("graph", str(definition), str(target))
+
+    assert result.exit_code == 0, _describe(result)
+    assert target.read_text() == _graph_dot_sample()
+
+
+def test_graph_writes_nothing_but_its_file(tmp_path: Path) -> None:
+    """'dagger graph' on a copy of the pipeline example, before and after a local run, changes no file under the example's folder (outputs and state) except the graph file it was asked for, and runs no step."""
+    definition = _copy_pipeline_example(tmp_path)
+    before = _without_bytecode(snapshot_files(tmp_path))
+
+    fresh = _invoke("graph", str(definition), str(tmp_path / "before.mmd"))
+
+    assert fresh.exit_code == 0, _describe(fresh)
+    after = _without_bytecode(snapshot_files(tmp_path))
+    assert changed_files(before, after) == ["before.mmd"]
+    assert not (tmp_path / "output").exists()
+
+    ran = _invoke("run", str(definition))
+    assert ran.exit_code == 0, _describe(ran)
+    assert _example_product(tmp_path, "summary.csv").exists()
+    age_files(tmp_path)
+    before = _without_bytecode(snapshot_files(tmp_path))
+
+    result = _invoke("graph", str(definition), str(tmp_path / "output" / "after.mmd"))
+
+    assert result.exit_code == 0, _describe(result)
+    after = _without_bytecode(snapshot_files(tmp_path))
+    assert changed_files(before, after) == ["output/after.mmd"]
+
+
+def test_graph_refuses_an_unknown_extension_with_status_two(tmp_path: Path) -> None:
+    """'dagger graph -c pipeline.py graph.txt' exits 2, its standard error names '.txt' and each of the formats that work (.mmd, .md, .dot, .gv, .svg, .png, .pdf), and graph.txt is not written."""
+    definition = _copy_pipeline_example(tmp_path)
+    target = tmp_path / "graph.txt"
+
+    result = _invoke("graph", str(definition), str(target))
+
+    assert result.exit_code == 2, _describe(result)
+    assert _names_extension(result.stderr, ".txt"), result.stderr
+    for extension in _GRAPH_EXTENSIONS:
+        assert _names_extension(result.stderr, extension), (extension, result.stderr)
+    assert not target.exists()
+
+
+def test_graph_refuses_an_image_without_dot_with_status_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With PATH holding no 'dot' program, 'dagger graph -c pipeline.py graph.svg' exits 2, its standard error names '.svg', says it needs Graphviz's dot program, and names the text formats, and graph.svg is not written."""
+    definition = _copy_pipeline_example(tmp_path)
+    target = tmp_path / "graph.svg"
+    empty = tmp_path / "empty_bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+    result = _invoke("graph", str(definition), str(target))
+
+    assert result.exit_code == 2, _describe(result)
+    errors = result.stderr
+    assert _names_extension(errors, ".svg"), errors
+    assert "Graphviz" in errors, errors
+    assert re.search(r"\bdot\b", errors.replace(".dot", "")), errors
+    for extension in _GRAPH_TEXT_EXTENSIONS:
+        assert _names_extension(errors, extension), (extension, errors)
+    assert not target.exists()
+
+
+def test_graph_reports_a_failing_dot_with_status_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a 'dot' program first on PATH that writes 'boom' to standard error and exits 3, 'dagger graph -c pipeline.py graph.png' exits 1 and its standard error has 'boom' and the exit status 3."""
+    install_fake_dot(tmp_path / "fake", monkeypatch, status=3, stderr="boom\n")
+    definition = _copy_pipeline_example(tmp_path)
+
+    result = _invoke("graph", str(definition), str(tmp_path / "graph.png"))
+
+    assert result.exit_code == 1, _describe(result)
+    assert "boom" in result.stderr, result.stderr
+    # A pytest folder such as 'pytest-3' must not stand in for the status.
+    errors = result.stderr.replace(str(tmp_path.resolve()), "").replace(str(tmp_path), "")
+    assert re.search(r"\b3\b", errors), result.stderr
+
+
+def test_graph_into_a_missing_folder_exits_one_naming_the_file(tmp_path: Path) -> None:
+    """'dagger graph -c pipeline.py missing/graph.mmd', where the folder 'missing' does not exist, exits 1 with 'Could not write' and the file's path on standard error, and creates no folder."""
+    definition = _copy_pipeline_example(tmp_path)
+    target = tmp_path / "missing" / "graph.mmd"
+
+    result = _invoke("graph", str(definition), str(target))
+
+    assert result.exit_code == 1, _describe(result)
+    assert f"Could not write {target}: " in result.stderr, result.stderr
+    assert not (tmp_path / "missing").exists()
+
+
+def test_graph_of_a_definition_that_raises_exits_two_as_show_does(tmp_path: Path) -> None:
+    """'dagger graph' on a definition whose pipeline() raises exits 2 with the same message as 'dagger show' on it, and writes no graph file."""
+    path = _write_definition(tmp_path, _RAISES["function"])
+    shown = _invoke("show", str(path))
+    assert shown.exit_code == 2, _describe(shown)
+    target = tmp_path / "graph.mmd"
+
+    result = _invoke("graph", str(path), str(target))
+
+    assert result.exit_code == 2, _describe(result)
+    assert result.stderr == shown.stderr
+    assert not target.exists()
+
+
+# show and graph refuse what preview refuses (MIC-7818, MIC-7765)
+
+_NAMED_CYCLE = _CYCLE.replace('("a", y, x)', '("cycle_alpha", y, x)').replace(
+    '("b", x, y)', '("cycle_bravo", x, y)'
+)
+"""``_CYCLE`` with its steps named cycle_alpha and cycle_bravo, so that their names can be
+found in a message."""
+
+_CYCLE_ERROR = "Error: The DAG contains cycles"
+"""How standard error starts when a command reports pytask's description of a cycle."""
+
+
+def test_show_of_a_step_added_before_its_producer_exits_two_with_previews_message(
+    tmp_path: Path,
+) -> None:
+    """'dagger show' on a definition that adds a step before a step it depends on (with add_task) exits 2 with the same order message as 'dagger preview' on it, prints no step block, and writes nothing."""
+    path = _write_definition(tmp_path, _CONSUMER_FIRST)
+    before = _without_bytecode(snapshot_files(tmp_path))
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    assert _OUT_OF_ORDER in result.stderr, result.stderr
+    assert result.stdout == "", result.stdout
+    assert changed_files(before, _without_bytecode(snapshot_files(tmp_path))) == []
+    previewed = _invoke("preview", str(path))
+    assert previewed.exit_code == 2, _describe(previewed)
+    assert result.stderr == previewed.stderr
+
+
+def test_show_of_a_cycle_exits_two_with_the_cycle(tmp_path: Path) -> None:
+    """'dagger show' on a definition whose two add_task tasks read each other's output exits 2, its standard error starts 'Error: The DAG contains cycles' and names both steps, and it prints no step block."""
+    assert "cycle_alpha" in _NAMED_CYCLE and "cycle_bravo" in _NAMED_CYCLE
+    path = _write_definition(tmp_path, _NAMED_CYCLE)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 2, _describe(result)
+    assert result.stderr.startswith(_CYCLE_ERROR), result.stderr
+    for step in ("cycle_alpha", "cycle_bravo"):
+        assert step in result.stderr, (step, result.stderr)
+    assert result.stdout == "", result.stdout
+    assert not (tmp_path / "x.txt").exists()
+    assert not (tmp_path / "y.txt").exists()
+
+
+def test_graph_of_a_step_added_before_its_producer_exits_two_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    """'dagger graph -c DEF graph.mmd' on a definition with a step before its producer exits 2 with the order message and writes no graph file; the same holds for a cycle."""
+    for case, source in (("order", _CONSUMER_FIRST), ("cycle", _NAMED_CYCLE)):
+        folder = tmp_path / case
+        path = _write_definition(folder, source)
+        shown = _invoke("show", str(path))
+        assert shown.exit_code == 2, (case, _describe(shown))
+        before = _without_bytecode(snapshot_files(folder))
+        target = folder / "graph.mmd"
+
+        result = _invoke("graph", str(path), str(target))
+
+        assert result.exit_code == 2, (case, _describe(result))
+        if case == "order":
+            assert _OUT_OF_ORDER in result.stderr, result.stderr
+        else:
+            assert result.stderr.startswith(_CYCLE_ERROR), result.stderr
+        assert result.stderr == shown.stderr, case
+        assert not target.exists(), case
+        assert changed_files(before, _without_bytecode(snapshot_files(folder))) == [], case
+
+
+def test_show_and_graph_still_work_on_an_ordered_definition(tmp_path: Path) -> None:
+    """On the pipeline example, 'dagger show' and 'dagger graph' still exit 0 with their usual output."""
+    definition = _copy_pipeline_example(tmp_path)
+    target = tmp_path / "graph.mmd"
+
+    shown = _invoke("show", str(definition))
+    drawn = _invoke("graph", str(definition), str(target))
+
+    assert shown.exit_code == 0, _describe(shown)
+    assert shown.stderr == "", shown.stderr
+    assert [block[0] for block in _blocks(shown)] == [
+        f"Step '{step}' (python step)" for step in ("population", "adults", "summary")
+    ], shown.stdout
+    assert drawn.exit_code == 0, _describe(drawn)
+    assert drawn.stdout == "", drawn.stdout
+    assert drawn.stderr == "", drawn.stderr
+    assert target.read_text() == _graph_docs_sample()
+
+
+_COMMAND_TASK = (
+    _HEADER
+    + """
+
+def command(name, run, inputs, outputs):
+    return Task(name=name, run=run, inputs=inputs, outputs=outputs, resources={}, env=None)
+
+"""
+)
+"""The start of a definition whose ``command`` builds a hand-built command task."""
+
+_ORDER_AND_CYCLE = (
+    _COMMAND_TASK
+    + """
+def copy(name, source, target):
+    inputs, outputs = {"source": file_node(source)}, {"target": file_node(target)}
+    return command(name, f"cp {source} {target}", inputs, outputs)
+
+
+def pipeline():
+    a, b = HERE / "a.txt", HERE / "b.txt"
+    x, y = HERE / "x.txt", HERE / "y.txt"
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_task(copy("consumer", a, b))
+    p.add_task(command("producer", f"touch {a}", {}, {"target": file_node(a)}))
+    p.add_task(copy("cycle_alpha", y, x))
+    p.add_task(copy("cycle_bravo", x, y))
+    return p
+"""
+)
+"""A definition that adds 'consumer' before 'producer', as ``_CONSUMER_FIRST`` does, and then
+the steps cycle_alpha and cycle_bravo, which read each other's output."""
+
+_UNSIGNED_INPUT = (
+    _COMMAND_TASK
+    + """
+class Unsigned:
+    name = "unsigned_value"
+
+    def __init__(self):
+        self.attributes = {}
+
+    @property
+    def signature(self):
+        raise RuntimeError("this node has no signature")
+
+    def state(self):
+        return "v1"
+
+    def load(self, is_product=False):
+        return 3
+
+    def save(self, value):
+        raise NotImplementedError
+
+
+def pipeline():
+    made = {"made": file_node(HERE / "made.txt")}
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_task(command("unsigned", "true", {"value": Unsigned()}, made))
+    return p
+"""
+)
+"""A definition of the hand-built step 'unsigned', whose input 'value' is a node named
+'unsigned_value' whose ``signature`` raises, so that pytask cannot build a graph of it."""
+
+_RETURN_OUTPUT = (
+    _COMMAND_TASK
+    + """
+def pipeline():
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_task(command("returns", "true", {}, {"return": file_node(HERE / "made.txt")}))
+    return p
+"""
+)
+"""A definition of the hand-built command step 'returns', whose one output is named 'return',
+a name that the backend cannot convert."""
+
+
+def test_show_reports_an_order_error_before_a_cycle_as_preview_does(tmp_path: Path) -> None:
+    """'dagger show' on a definition with both a step added before its producer and a two-step cycle exits 2 with the order message, and its standard error is the same as 'dagger preview' gives on it."""
+    path = _write_definition(tmp_path, _ORDER_AND_CYCLE)
+
+    shown = _invoke("show", str(path))
+    previewed = _invoke("preview", str(path))
+
+    assert shown.exit_code == 2, _describe(shown)
+    assert _OUT_OF_ORDER in shown.stderr, shown.stderr
+    assert shown.stdout == "", shown.stdout
+    assert previewed.exit_code == 2, _describe(previewed)
+    assert shown.stderr == previewed.stderr
+
+
+def test_show_of_an_unknown_step_of_an_out_of_order_definition_names_the_step(
+    tmp_path: Path,
+) -> None:
+    """'dagger show -c DEF bb' on a definition with a step added before its producer, where 'bb' is not a step, exits 2 with click's usage error for 'STEP...' and "No step named 'bb'.", and not with the order message."""
+    path = _write_definition(tmp_path, _CONSUMER_FIRST)
+
+    result = _invoke("show", str(path), "bb")
+
+    assert result.exit_code == 2, _describe(result)
+    assert (
+        "Error: Invalid value for 'STEP...': No step named 'bb'." in result.stderr
+    ), result.stderr
+    assert _OUT_OF_ORDER not in result.stderr, result.stderr
+    assert result.stdout == "", result.stdout
+
+
+@pytest.mark.parametrize("step", ["consumer", "producer"])
+def test_show_of_a_known_step_of_an_out_of_order_definition_exits_two_with_the_order_message(
+    tmp_path: Path, step: str
+) -> None:
+    """'dagger show -c DEF STEP' on a definition with 'consumer' added before 'producer', for either step, exits 2 with the order message as 'dagger show' without a step gives it, not as a bad STEP argument, and prints no step block."""
+    path = _write_definition(tmp_path, _CONSUMER_FIRST)
+    whole = _invoke("show", str(path))
+
+    result = _invoke("show", str(path), step)
+
+    assert result.exit_code == 2, _describe(result)
+    assert _OUT_OF_ORDER in result.stderr, result.stderr
+    assert "Invalid value" not in result.stderr, result.stderr
+    assert "Usage:" not in result.stderr, result.stderr
+    assert result.stderr == whole.stderr
+    assert result.stdout == "", result.stdout
+
+
+def test_graph_to_a_bad_extension_of_an_out_of_order_definition_gives_the_order_message(
+    tmp_path: Path,
+) -> None:
+    """'dagger graph -c DEF graph.txt' on a definition with a step added before its producer exits 2 with the order message and not the extension message, since the order is checked first, and writes no file."""
+    path = _write_definition(tmp_path, _CONSUMER_FIRST)
+    target = tmp_path / "graph.txt"
+
+    result = _invoke("graph", str(path), str(target))
+
+    assert result.exit_code == 2, _describe(result)
+    assert _OUT_OF_ORDER in result.stderr, result.stderr
+    assert "'FILE'" not in result.stderr, result.stderr
+    assert "graph.txt" not in result.stderr, result.stderr
+    assert not target.exists()
+
+
+def test_show_of_a_definition_pytask_cannot_graph_prints_its_steps(tmp_path: Path) -> None:
+    """'dagger show' on a definition whose step has an input node whose signature raises, so that pytask cannot build a graph of it, is not stopped by the order check: it exits 0 with no traceback and prints the step's block."""
+    path = _write_definition(tmp_path, _UNSIGNED_INPUT)
+
+    result = _invoke("show", str(path))
+
+    assert result.exit_code == 0, _describe(result)
+    assert "Traceback" not in result.output, result.output
+    assert "no signature" not in result.output, result.output
+    block = _block(result, "unsigned")
+    assert block[0] == "Step 'unsigned' (task added with add_task)", result.stdout
+    inputs = [line for line in block if line.startswith("  input  ")]
+    assert any(line.endswith("unsigned_value") for line in inputs), result.stdout
+
+
+def test_show_of_a_task_the_backend_cannot_convert_exits_two_as_preview_does(
+    tmp_path: Path,
+) -> None:
+    """'dagger show' on a definition whose hand-built step has an output named 'return' exits 2 with the backend's "Step 'returns': ..." message, with the same standard error as 'dagger preview', and prints no step block."""
+    path = _write_definition(tmp_path, _RETURN_OUTPUT)
+
+    shown = _invoke("show", str(path))
+    previewed = _invoke("preview", str(path))
+
+    assert shown.exit_code == 2, _describe(shown)
+    assert re.search(r"Step 'returns': .*return", shown.stderr), shown.stderr
+    assert "Traceback" not in shown.stderr, shown.stderr
+    assert shown.stdout == "", shown.stdout
+    assert previewed.exit_code == 2, _describe(previewed)
+    assert shown.stderr == previewed.stderr

@@ -3,29 +3,31 @@
 Pipeline definitions
 ====================
 
-Run, preview, or force the steps of a Python pipeline definition for the ``dagger``
-command, which calls these functions when ``-c`` names a definition.
+Run, preview, force, show or graph the steps of a Python pipeline definition for the
+``dagger`` command, which calls these functions when ``-c`` names a definition.
 
 Each function loads a definition with
 :func:`~vivarium.dagger.frontend.definition.load_pipeline`, freezes the pipeline it
 returns once into a snapshot of its steps, checks on that snapshot that no output has
 more than one producing step and that the pipeline's state directory can be used, and
 runs or previews that snapshot as the verbs of :mod:`~vivarium.dagger.frontend.execution`
-do, so it runs exactly the steps it checked.
+do, prints its steps, or writes their graph, so it uses exactly the steps it checked.
 A run or a force goes through the Jobmon bridge unless ``local`` is set; Jobmon is then
 checked before anything is written and imported only when the bridge runs the workflow,
 so a preview and a local run never import it. :doc:`/python_pipelines` shows an example
 of each command and describes the exit status and how each error is reported. The
-preview plan goes to standard output, as do pytask's progress table and failure reports.
+preview plan and the steps that ``dagger show`` prints go to standard output, as do
+pytask's progress table and failure reports.
 The command's own messages and tracebacks go to standard error, and so does pytask's
 output when pytask stops a preview's plan for a reason other than a definition error.
 
 """
 
 import os
+import sys
 import traceback
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from types import FrameType
 from typing import Any, NoReturn
@@ -33,11 +35,15 @@ from typing import Any, NoReturn
 import click
 import pytask
 
+from vivarium.dagger.backend.build import CODE_ID_KEY, COMMAND_KEY
+from vivarium.dagger.backend.nodes import RunDirectoryNode
 from vivarium.dagger.backend.preview import StepPreview
+from vivarium.dagger.backend.task import Task
 from vivarium.dagger.bridge import _jobmon_adapter
 from vivarium.dagger.bridge.plugin import DEFAULT_CLUSTER
 from vivarium.dagger.frontend.builder import _PipelineSnapshot, freeze
 from vivarium.dagger.frontend.definition import DefinitionError, load_pipeline
+from vivarium.dagger.frontend.drawing import GraphError, _check_order, _graph
 from vivarium.dagger.frontend.execution import (
     PipelineError,
     RunInterrupted,
@@ -45,8 +51,10 @@ from vivarium.dagger.frontend.execution import (
     StepExited,
     StepFailed,
     _preview,
+    _resolve,
     _run,
 )
+from vivarium.dagger.frontend.python_step import PythonStepRun, target_reference
 from vivarium.dagger.frontend.root_inputs import LocationInputError
 
 _FRAMEWORK_MODULES = (
@@ -73,6 +81,20 @@ _SKIP_REASONS = {
 }
 """How ``dagger preview`` words the outcomes of steps that would not run."""
 
+_SHOWN_NAMES: dict[str, str | None] = {
+    "__notebook__": "notebook",
+    "__executed__": "executed",
+    "__spec__": "spec",
+    "__branches__": "branches",
+    "__artifact__": "artifact",
+    "__output__": None,
+    "__run__": None,
+}
+"""How ``dagger show`` names dagger's reserved inputs and outputs; ``None`` for no name."""
+
+_SHOW_LABEL_WIDTH = 6
+"""The width of the longest line label of ``dagger show``, ``output``."""
+
 _EXIT_INTERRUPTED = 130
 """Exit status after an interrupt, as a shell reports a process stopped by SIGINT."""
 
@@ -95,7 +117,7 @@ def run_definition(
     queue: str | None = None,
     max_attempts: int | None = None,
 ) -> None:
-    """Run every stale step of ``definition``, or only ``until`` and the steps they need.
+    """Run every step of ``definition``, or only ``until`` and the steps they need.
 
     Errors end the command with a message on standard error and an exit status. It is 2
     if the definition or the command is wrong, or, for a run through Jobmon, if Jobmon
@@ -104,8 +126,8 @@ def run_definition(
     Jobmon or to pass ``--local``. It is 1 if a step failed or exited, another run holds
     the pipeline's run lock (the message names the lock file and its holder), or the
     build stopped for another reason. It is 130 if the run was interrupted; the message
-    then names the Jobmon workflow id when the workflow was bound and says that running
-    the same command again continues the run.
+    then names the Jobmon workflow id when the workflow was bound and says to run the
+    same command again to run the pipeline again.
 
     Parameters
     ----------
@@ -113,7 +135,7 @@ def run_definition(
         The pipeline definition, as ``dagger``'s ``-c`` gives it.
     until
         Names of the steps to run with the steps they depend on; empty runs every
-        stale step.
+        step.
     local
         Run the steps in this process. Otherwise they run through the Jobmon bridge on
         the bridge's default cluster.
@@ -146,6 +168,107 @@ def preview_definition(definition: str, until: tuple[str, ...]) -> None:
         _interrupted(resumable=False)
 
 
+def show_definition(definition: str, steps: tuple[str, ...]) -> None:
+    """Print each step of ``definition``, or only ``steps``, as a block of labeled lines.
+
+    The definition is loaded, frozen and checked as for :func:`preview_definition`, with
+    the same errors, and nothing runs or is written. So, as for a preview, a pipeline
+    root that cannot be written exits with status 2, although ``show`` writes nothing
+    there. The steps are then checked with
+    :func:`~vivarium.dagger.backend.build.check_task_order`, before anything is printed:
+    a step pytask cannot take, or a step added before a step it depends on, exits with
+    status 2 and the message a preview gives for it, and steps that depend on each other
+    in a cycle exit with status 2 and pytask's description of the cycle. The steps are
+    printed in the order the definition adds them, one block each, with a blank line
+    between blocks::
+
+        Step '<name>' (<kind> step, env <env>)
+          input  <name>: '<key>' at <path>
+          output <name>: '<key>' at <path>
+          runs   <command>
+
+    ``<kind>`` is ``python``, ``notebook``, ``command`` or ``simulation``; a task added
+    with :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task` reads ``(task added
+    with add_task)``. The env part is left out for a step without an env. A file that the
+    pipeline's registry knows, an output or a root input, is shown by its key and
+    absolute path, and a run directory that it knows as ``run directory '<key>' at
+    <path>``. Any other path node, such as a notebook's source, a simulation's spec or an
+    output of a task added with ``add_task``, is shown by its path as the task holds it,
+    and a node that is not a path node by its name. dagger's own reserved input and
+    output names are shown without their underscores, and the one output of a python
+    step or a simulation step's run directory has no name. A step whose command is
+    a string shows it on its ``runs`` line, each further line of the command on its own
+    line below, indented to the same column; a python step shows ``calls
+    <module>:<qualname>``, the import reference of its function.
+
+    Parameters
+    ----------
+    definition
+        The pipeline definition, as for :func:`preview_definition`.
+    steps
+        The names of the steps to print; all steps when empty. A name that is not a step
+        of the definition exits with status 2 and names the valid steps, as for
+        :func:`force_definition`.
+    """
+    try:
+        pipeline = _load(definition)
+        selected: set[str] | None = None
+        # Steps are resolved first, so that an order error is never blamed on 'STEP...'.
+        with _verb_errors(pipeline, steps, "'STEP...'"):
+            if steps:
+                selected = _resolve(pipeline, steps)
+            _check_order(pipeline)
+        blocks = [
+            _step_block(pipeline, task)
+            for task in pipeline.tasks
+            if selected is None or task.name in selected
+        ]
+        if blocks:
+            click.echo("\n\n".join(blocks))
+    except KeyboardInterrupt:
+        _interrupted(resumable=False)
+
+
+def graph_definition(definition: str, output: Path) -> None:
+    """Write the graph of ``definition``'s steps and the files between them to ``output``.
+
+    The definition is loaded, frozen and checked as for :func:`show_definition`, with the
+    same errors, so a pipeline root that cannot be written exits with status 2, although
+    nothing is written there, and a step pytask cannot take, or a step added before a
+    step it depends on, or a cycle, exits with status 2 before anything is written. The
+    graph is then written as
+    :func:`~vivarium.dagger.frontend.drawing.graph` writes it, and ``output`` is the only
+    file written. Nothing is printed on success.
+
+    An extension that :func:`~vivarium.dagger.frontend.drawing.graph` refuses, including an
+    image extension without Graphviz's ``dot`` on ``PATH``, exits with status 2 and
+    that function's message, as a bad ``FILE`` argument. A failure of ``dot`` exits with
+    status 1 and its message. An ``output`` that cannot be written exits with status 1
+    and the message ``Could not write <output>: <error>``.
+
+    Parameters
+    ----------
+    definition
+        The pipeline definition, as for :func:`preview_definition`.
+    output
+        The file to write; its extension picks the format.
+    """
+    try:
+        pipeline = _load(definition)
+        try:
+            _graph(pipeline, output)
+        except PipelineError as error:
+            raise _DefinitionProblem(str(error)) from None
+        except ValueError as error:
+            raise click.BadParameter(str(error), param_hint="'FILE'") from None
+        except GraphError as error:
+            raise click.ClickException(str(error)) from None
+        except OSError as error:
+            raise click.ClickException(f"Could not write {output}: {error}") from None
+    except KeyboardInterrupt:
+        _interrupted(resumable=False)
+
+
 def force_definition(
     definition: str,
     steps: tuple[str, ...],
@@ -155,11 +278,12 @@ def force_definition(
     queue: str | None = None,
     max_attempts: int | None = None,
 ) -> None:
-    """Run each of ``steps`` even if it is current, with every other stale step.
+    """Run each of ``steps``, even if it is current, with every other stale step.
 
     ``definition``, ``local``, ``project``, ``queue`` and ``max_attempts`` and the
     errors are as for :func:`run_definition`. ``steps`` names the steps to run even if
-    they are current.
+    they are current. In this alpha every step is stale, so this runs every step, as
+    :func:`run_definition` does.
     """
     try:
         pipeline = _load(definition)
@@ -288,7 +412,9 @@ def _verb_errors(
     :class:`~vivarium.dagger.frontend.execution.RunRefused` is reported with its own
     message, which names the lock file and its holder, and exits with status 1. A
     :class:`~vivarium.dagger.frontend.execution.RunInterrupted` is reported by
-    :func:`_interrupted` with its workflow id and exits with status 130.
+    :func:`_interrupted` with its workflow id and exits with status 130. A
+    :class:`SystemExit` raised because standard output was closed, as when a reader such
+    as ``head`` stops reading, ends the command with status 1 and no message.
     """
     try:
         yield
@@ -307,10 +433,24 @@ def _verb_errors(
     except StepExited as error:
         raise click.ClickException(str(error)) from None
     except SystemExit as error:
+        # rich's console raises SystemExit(1) while handling a BrokenPipeError.
+        if isinstance(error.__context__, BrokenPipeError):
+            _stdout_closed()
         # A step's own exit arrives as StepExited, so this one came from pytask itself.
         raise click.ClickException(
             f"The build exited with code {error.code!r} before it finished."
         ) from None
+
+
+def _stdout_closed() -> NoReturn:
+    """Exit with status 1 and no message because standard output was closed."""
+    # As Python's docs advise for SIGPIPE, point standard output at devnull so that
+    # flushing it at exit does not fail again.
+    with suppress(OSError, ValueError):
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+    raise click.exceptions.Exit(1)
 
 
 def _failure_summary(error: StepFailed) -> str:
@@ -376,10 +516,7 @@ def _interrupted(resumable: bool, workflow_id: int | None = None) -> NoReturn:
             "started may still be running."
         )
     if resumable:
-        message += (
-            " Steps that finished before the interrupt are recorded; run the same command "
-            "again to continue."
-        )
+        message += " Run the same command again to run the pipeline again."
     click.echo(message, err=True)
     raise click.exceptions.Exit(_EXIT_INTERRUPTED)
 
@@ -400,6 +537,56 @@ def _plan_line(step: StepPreview) -> str:
         return f"run  {step.name}: {reasons}" if reasons else f"run  {step.name}"
     reason = _SKIP_REASONS.get(step.outcome, step.outcome.description.lower())
     return f"skip {step.name}: {reason}"
+
+
+def _step_block(pipeline: _PipelineSnapshot, task: Task) -> str:
+    """Return the block of lines ``dagger show`` prints for ``task``."""
+    kind = pipeline.kinds.get(task.name, "task")
+    header = "task added with add_task" if kind == "task" else f"{kind} step"
+    if task.env:
+        header += f", env {task.env}"
+    lines = [f"Step {task.name!r} ({header})"]
+    for direction, nodes in (("input", task.inputs), ("output", task.outputs)):
+        for name, node in nodes.items():
+            if name in (CODE_ID_KEY, COMMAND_KEY):
+                continue
+            shown = _SHOWN_NAMES.get(name, name)
+            label = _file_label(pipeline, node)
+            text = label if shown is None else f"{shown}: {label}"
+            lines.append(_show_line(direction, text))
+    if isinstance(task.run, str):
+        lines.append(_show_line("runs", task.run))
+    else:
+        target = task.run.target if isinstance(task.run, PythonStepRun) else task.run
+        lines.append(_show_line("calls", _reference(target)))
+    return "\n".join(lines)
+
+
+def _show_line(label: str, text: str) -> str:
+    """Return ``text`` after ``label``, with any further lines of ``text`` aligned under it."""
+    indent = " " * (_SHOW_LABEL_WIDTH + 3)
+    return f"  {label:<{_SHOW_LABEL_WIDTH}} " + text.replace("\n", "\n" + indent)
+
+
+def _file_label(pipeline: _PipelineSnapshot, node: pytask.PNode) -> str:
+    """Return how ``dagger show`` names ``node``: by key and path, by path, or by name."""
+    path = _local_path(node)
+    if path is None:
+        return node.name
+    key = None if pipeline.registry is None else pipeline.registry.key_for(path)
+    if key is None:
+        return str(path)
+    if isinstance(node, RunDirectoryNode):
+        return f"run directory {key!r} at {path}"
+    return f"{key!r} at {path}"
+
+
+def _reference(target: Callable[..., Any]) -> str:
+    """Return ``target``'s import reference, or its repr if it has none."""
+    try:
+        return target_reference(target)
+    except ValueError:
+        return repr(target)
 
 
 def _quoted(names: list[str]) -> str:
@@ -441,19 +628,56 @@ def _user_traceback(error: BaseException) -> str:
 
 
 def _trimmed(error: BaseException) -> list[str]:
-    """Format ``error`` without its chain or its framework frames."""
+    """Format ``error`` without its chain or its framework frames.
+
+    An exception group's sub-exceptions follow it, each formatted the same way, nested
+    groups included, laid out as Python lays out an exception group.
+    """
+    if isinstance(error, BaseExceptionGroup):
+        return _group_lines(error, level=1)
+    frames = _kept_frames(error)
+    header = ["Traceback (most recent call last):\n"] if frames else []
+    return header + frames + traceback.format_exception_only(error)
+
+
+def _group_lines(group: BaseExceptionGroup[BaseException], level: int) -> list[str]:
+    """Format ``group``, ``level`` groups deep, and its sub-exceptions as Python does."""
+    indent = "  " * level
+    lines: list[str] = []
+    frames = _kept_frames(group)
+    if frames:
+        # Python marks the first line of an outermost group with '+'.
+        margin = "+" if level == 1 else "|"
+        lines.append(f"{indent}{margin} Exception Group Traceback (most recent call last):\n")
+    lines.extend(_indented(frames + traceback.format_exception_only(group), f"{indent}| "))
+    for number, sub_error in enumerate(group.exceptions, start=1):
+        corner = "+-" if number == 1 else "  "
+        lines.append(f"{indent}{corner}+---------------- {number} ----------------\n")
+        if isinstance(sub_error, BaseExceptionGroup):
+            lines.extend(_group_lines(sub_error, level + 1))
+        else:
+            lines.extend(_indented(_trimmed(sub_error), f"{indent}  | "))
+    # A nested group that comes last draws the closing line for both groups.
+    if not isinstance(group.exceptions[-1], BaseExceptionGroup):
+        lines.append(f"{indent}  +------------------------------------\n")
+    return lines
+
+
+def _kept_frames(error: BaseException) -> list[str]:
+    """Format the frames of ``error``'s traceback that are not framework frames."""
     entries = traceback.extract_tb(error.__traceback__)
-    if not entries:
-        return traceback.format_exception_only(error)
     frames = (frame for frame, _ in traceback.walk_tb(error.__traceback__))
     kept = [entry for entry, frame in zip(entries, frames) if not _is_framework(frame)]
     hidden = len(entries) - len(kept)
-    lines = ["Traceback (most recent call last):\n"]
-    lines.extend(traceback.StackSummary.from_list(kept).format())
+    lines = list(traceback.StackSummary.from_list(kept).format())
     if hidden:
         lines.append(f"  [{hidden} framework frame{'' if hidden == 1 else 's'} hidden]\n")
-    lines.extend(traceback.format_exception_only(error))
     return lines
+
+
+def _indented(chunks: list[str], prefix: str) -> list[str]:
+    """Return each line of ``chunks`` with ``prefix`` before it."""
+    return [prefix + line for chunk in chunks for line in chunk.splitlines(keepends=True)]
 
 
 def _is_framework(frame: FrameType) -> bool:

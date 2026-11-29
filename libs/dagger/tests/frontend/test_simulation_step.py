@@ -667,8 +667,6 @@ def _definition_errors(model: _Model) -> dict[str, dict[str, Any]]:
         "empty-env": {"env": ""},
         "empty-outputs": {"outputs": "", "name": "toy"},
         "outputs-ends-in-a-slash": {"outputs": "sims/toy/", "name": "toy"},
-        "outputs-is-the-output-directory": {"outputs": ".", "name": "toy"},
-        "outputs-is-absolute": {"outputs": str(model.base / "elsewhere"), "name": "toy"},
         "missing-spec": {"spec": missing},
         "spec-is-a-directory": {"spec": directory},
         "missing-branches": {"branches": missing},
@@ -687,8 +685,6 @@ _DEFINITION_ERRORS = [
     "empty-env",
     "empty-outputs",
     "outputs-ends-in-a-slash",
-    "outputs-is-the-output-directory",
-    "outputs-is-absolute",
     "missing-spec",
     "spec-is-a-directory",
     "missing-branches",
@@ -721,8 +717,10 @@ def _assert_allowed_keys_in_order(message: str) -> None:
 
 
 def test_empty_name_or_env_is_rejected(model: _Model) -> None:
-    """An empty name or env raises ValueError starting "Step '<name>':"."""
-    assert _value_error(model, name="").startswith("Step '':")
+    """An empty name raises ValueError "simulation_step: name must be a non-empty string, got ''.", and an empty env one starting "Step '<name>':"."""
+    assert _value_error(model, name="") == (
+        "simulation_step: name must be a non-empty string, got ''."
+    )
     assert _value_error(model, name="toy", env="").startswith("Step 'toy':")
 
 
@@ -734,27 +732,6 @@ def test_empty_outputs_or_one_ending_in_a_slash_is_rejected(
     message = _value_error(model, outputs=outputs, name="toy")
 
     assert message.startswith("Step 'toy':"), message
-
-
-@pytest.mark.parametrize("outputs", [".", "..", "sims/../..", "/tmp/sims/toy"])
-def test_outputs_outside_the_output_directory_is_rejected(
-    model: _Model, outputs: str
-) -> None:
-    """outputs '.', '..' or an absolute path outside the output directory raises ValueError starting "Step '<name>':", naming outputs and the output directory and saying outputs must name a directory under it."""
-    registry = model.registry()
-    output = model.base / "out" / "run1"
-
-    with pytest.raises(ValueError) as excinfo:
-        _step(model, registry, outputs=outputs, name="toy")
-
-    message = str(excinfo.value)
-    assert message.startswith("Step 'toy':"), message
-    assert outputs in message, message
-    assert str(output) in message, message
-    assert "under" in message, message
-    with pytest.raises(WiringError):
-        registry.resolve_input(outputs)
-    assert registry.key_for(registry.path_for(outputs)) is None
 
 
 @pytest.mark.parametrize("argument", ["spec", "branches"])
@@ -1398,7 +1375,7 @@ def test_removing_the_sentinel_runs_the_simulation_and_its_consumer_again(
     assert (model.run_dir / _SENTINEL).is_file()
 
 
-def test_a_changed_sentinel_makes_preview_report_the_artifact_changed_and_a_cascade(
+def test_a_changed_sentinel_makes_preview_report_the_run_directory_changed_and_a_cascade(
     model: _Model,
 ) -> None:
     """After other content is written to the sentinel, preview reports both steps would run, the simulation step's reasons include Reason("run directory 'sims/toy'", "changed"), the consumer's are [Reason("step 'sims/toy'", "cascade")], and no reason holds the run directory's path."""
@@ -1643,3 +1620,121 @@ def test_dagger_run_with_two_run_directories_exits_one_naming_them(
     assert f"psimulate wrote 2 run directories under {example.scratch}" in errors, errors
     for path in runs:
         assert str(path) in errors, errors
+
+
+# --- Messages (MIC-7848) ---
+
+
+_RUN_TIMESTAMP = "2026_11_20_10_00_00"
+"""The timestamp of the run directory that :func:`_worker_logs` writes under scratch."""
+
+
+def _worker_logs(scratch: Path, launch: str = f"{_RUN_TIMESTAMP}_run") -> Path:
+    """Create the worker_logs directory of one launch, in psimulate's layout; return it."""
+    path = scratch / "toy_model" / _RUN_TIMESTAMP / "logs" / launch / "worker_logs"
+    path.mkdir(parents=True)
+    return path
+
+
+def _command_failures() -> list[BaseException]:
+    """Return a local CalledProcessError and a command failure reported from a node."""
+    return [
+        subprocess.CalledProcessError(1, "psimulate run"),
+        _RemoteFailure("subprocess.CalledProcessError"),
+    ]
+
+
+def test_simulation_step_with_an_empty_name_names_simulation_step(model: _Model) -> None:
+    """simulation_step() called directly with name='' raises ValueError "simulation_step: name must be a non-empty string, got ''." and the message does not contain "Step ''"."""
+    message = _value_error(model, name="")
+
+    assert message == "simulation_step: name must be a non-empty string, got ''.", message
+    assert "Step ''" not in message, message
+
+
+def test_describe_simulation_failure_names_the_worker_logs_after_the_checks_message(
+    model: _Model,
+) -> None:
+    """A failed simulation step whose scratch holds a check message and one <model>/<timestamp>/logs/<launch>/worker_logs directory is described as the message followed by "psimulate's worker logs are in <that directory>."."""
+    task = _step(model, model.registry())
+    _write_message(model, _COUNTS_MESSAGE)
+    sentence = f"psimulate's worker logs are in {_worker_logs(model.scratch)}."
+
+    for error in _command_failures():
+        described = describe_simulation_failure(task, error)
+
+        assert described == f"{_COUNTS_MESSAGE} {sentence}", described
+
+
+def test_describe_simulation_failure_names_the_worker_logs_when_the_command_failed_early(
+    model: _Model,
+) -> None:
+    """A simulation step whose command failed with CalledProcessError, with no check message and one worker_logs directory in scratch, is described with "psimulate's worker logs are in <that directory>" and not "psimulate's logs are under <scratch>"; the same holds for a failure reported from a Jobmon node."""
+    task = _step(model, model.registry())
+    worker_logs = _worker_logs(model.scratch)
+
+    for error in _command_failures():
+        described = describe_simulation_failure(task, error)
+
+        assert described is not None
+        assert f"psimulate's worker logs are in {worker_logs}" in described, described
+        assert f"psimulate's logs are under {model.scratch}" not in described, described
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_describe_simulation_failure_keeps_the_scratch_wording_without_one_worker_logs_directory(
+    model: _Model, count: int
+) -> None:
+    """With no worker_logs directory in scratch, and with two of them, the description keeps "psimulate's logs are under <scratch>" and a check message is returned unchanged."""
+    task = _step(model, model.registry())
+    model.scratch.mkdir(parents=True)
+    for launch in range(count):
+        _worker_logs(model.scratch, f"{_RUN_TIMESTAMP}_run_{launch}")
+
+    for error in _command_failures():
+        described = describe_simulation_failure(task, error)
+        assert described is not None
+        assert f"psimulate's logs are under {model.scratch}." in described, described
+        assert "worker logs" not in described, described
+
+    _write_message(model, _COUNTS_MESSAGE)
+    for error in _command_failures():
+        assert describe_simulation_failure(task, error) == _COUNTS_MESSAGE
+
+
+# Outputs stay inside the run
+
+
+@pytest.mark.parametrize("outputs", [".", "..", "sims/../..", "/tmp/sims/toy"])
+def test_a_simulation_run_directory_outside_the_run_is_a_wiring_error(
+    model: _Model, outputs: str
+) -> None:
+    """simulation_step with an outputs key whose path is not strictly inside the registry's run output directory raises WiringError (not ValueError) starting "Step '<name>':" with the registry's outside message, and nothing is registered."""
+    with pytest.raises(WiringError) as expected:
+        model.registry().register_directory_output(outputs, _SENTINEL)
+    registry = model.registry()
+
+    with pytest.raises((WiringError, ValueError)) as excinfo:
+        _step(model, registry, outputs=outputs, name="toy")
+
+    assert excinfo.type is WiringError, excinfo.value
+    assert str(excinfo.value) == f"Step 'toy': {expected.value}"
+    with pytest.raises(WiringError):
+        registry.resolve_input(outputs)
+    assert registry.key_for(registry.path_for(outputs)) is None
+
+
+def test_a_simulation_run_directory_over_an_existing_file_output_is_refused(
+    model: _Model,
+) -> None:
+    """With 'sims/toy/extra.csv' already registered as a file output, simulation_step with outputs 'sims/toy' raises WiringError naming both keys and saying a run directory is replaced on every run."""
+    registry = model.registry()
+    registry.register_output(f"{_KEY}/extra.csv")
+
+    with pytest.raises(WiringError) as excinfo:
+        _step(model, registry, outputs=_KEY, name="toy")
+
+    message = str(excinfo.value)
+    assert f"'{_KEY}'" in message, message
+    assert f"'{_KEY}/extra.csv'" in message, message
+    assert "a run directory is replaced on every run" in message, message

@@ -4,17 +4,40 @@ The verbs here take the :class:`~vivarium.dagger.frontend.builder.Pipeline` that
 pipeline definition builds. Each first freezes it into a private snapshot of the steps
 added so far, so that one call reads a fixed set of steps. :func:`run` builds the
 pipeline, or only the named steps and their ancestors, and can force named steps to run
-even when they are current. :func:`preview` returns the plan without running anything,
+even when they are current. In this alpha no step that a step method adds is current,
+because each gets a new code identity on every build, so every such step runs, or, with
+``only``, every step it selects with its ancestors and the forced steps.
+:func:`preview` returns the plan without running anything,
 with each reason naming, where it can, a file key or a step instead of a file path or a
 pytask node name. :func:`run` describes a failed command or notebook step without its
 generated command and names a step that calls ``sys.exit``.
 
-With ``jobmon=True``, :func:`run` runs the stale steps through the Jobmon bridge (see
+Step order is the order in which the steps were added to the pipeline. The outcomes that
+:func:`run` returns, the plan that :func:`preview` returns, the failures, outcomes and
+message entries of a :class:`StepFailed` that :func:`run` raises, and the outcomes of a
+:class:`RunInterrupted` that it raises are in step order, whatever order the steps ran
+or failed in. A step must be added after the steps it depends on. Both verbs check this
+before any step runs and refuse a pipeline in which a step depends on a step added after
+it, so step order is also an order in which the steps can run.
+
+With ``jobmon=True``, :func:`run` runs the steps through the Jobmon bridge (see
 :mod:`~vivarium.dagger.bridge.plugin`). It then gives every step its compute resources
 in the layers that :mod:`~vivarium.dagger.constants` lists, refuses a pipeline in which
 some step would have no project before anything is written, and reports a run that
 another run's lock refused as :class:`RunRefused` and a run that was interrupted while
 Jobmon ran it as :class:`RunInterrupted`.
+
+This runs a pipeline definition through Jobmon, as ``dagger run -c pipeline.py -P
+proj_example`` does::
+
+    from vivarium.dagger.frontend import load_pipeline, run
+
+    pipeline = load_pipeline("pipeline.py")
+    run(pipeline, jobmon=True, jobmon_resources={"project": "proj_example"})
+
+Like the command, it needs the ``cluster`` extra (``pip install
+"vivarium-dagger[cluster]"``) and a compute node with ``/opt/slurm/bin`` on ``PATH``
+(see :ref:`running_through_jobmon`).
 """
 
 import difflib
@@ -30,6 +53,7 @@ from typing import Any
 from _pytask.lockfile import LockfileError, LockfileState
 from pytask import ExitCode, PathNode, Session, TaskOutcome
 
+from vivarium.dagger.backend._pickling import reduce_exception
 from vivarium.dagger.backend.build import (
     COMMAND_KEY,
     TaskExited,
@@ -38,6 +62,7 @@ from vivarium.dagger.backend.build import (
     describe_exit,
     failure_message,
     outcomes,
+    reports_in_task_order,
 )
 from vivarium.dagger.backend.lock import RUN_LOCK_NAME, RUN_REFUSED_KEY, RunLocked, run_lock
 from vivarium.dagger.backend.nodes import RunDirectoryNode
@@ -86,27 +111,36 @@ class StepFailed(PipelineError):
     """One or more steps failed during :func:`run`.
 
     The message has one entry per failed step, ``Step '<name>' failed: <description>``,
-    each starting on a new line. A step's description is the one ``descriptions`` gives
-    for it; otherwise it is its error's type and message, which takes more than one line
-    when the message does. An error that carries ``exc_type`` and ``exc_message``
-    attributes, as a failure reported from another process does, is then described by
-    those attributes instead of its own type and message.
+    each starting on a new line, in the order of ``failures``. A step's description is
+    the one ``descriptions`` gives for it; otherwise it is its error's type and message,
+    which takes more than one line when the message does. An error that carries
+    ``exc_type`` and ``exc_message`` attributes, as a failure reported from another
+    process does, is then described by those attributes instead of its own type and
+    message. A message that starts with ``Step '<name>':`` for the same step is described
+    without that prefix, so the entry names the step once.
+
+    When :func:`run` raises this error, ``failures``, ``outcomes`` and the entries of the
+    message are in step order (see :mod:`~vivarium.dagger.frontend.execution`), and the
+    error's cause is the exception of the first failed step in step order. That step is
+    not necessarily the first step that failed.
 
     Parameters
     ----------
     failures
-        Each failed step's exception, keyed by step name, in pytask's report order.
+        Each failed step's exception, keyed by step name, in step order when :func:`run`
+        raises it.
     outcomes
-        Every step's outcome from the run, keyed by step name, in pytask's report order.
+        Every step's outcome from the run, keyed by step name, in step order when
+        :func:`run` raises it.
     descriptions
         Text that replaces the error's type and message in the line of each step it
         names, keyed by step name. :func:`run` gives one for every failed step.
     """
 
     failures: dict[str, BaseException]
-    """Each failed step's exception, keyed by step name, in pytask's report order."""
+    """Each failed step's exception, keyed by step name, in step order."""
     outcomes: dict[str, TaskOutcome]
-    """Every step's outcome from the run, keyed by step name, in pytask's report order."""
+    """Every step's outcome from the run, keyed by step name, in step order."""
 
     def __init__(
         self,
@@ -119,10 +153,15 @@ class StepFailed(PipelineError):
         self.outcomes = outcomes
         given: Mapping[str, str] = {} if descriptions is None else descriptions
         lines = (
-            f"Step {step!r} failed: {given[step] if step in given else _describe(error)}"
+            f"Step {step!r} failed: "
+            f"{given[step] if step in given else _describe(step, error)}"
             for step, error in failures.items()
         )
         super().__init__("\n".join(lines), exit_code=ExitCode.FAILED)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild the error with its message and attributes when it is copied or pickled."""
+        return reduce_exception(self)
 
 
 class RunRefused(PipelineError):
@@ -138,11 +177,13 @@ class RunRefused(PipelineError):
 class RunInterrupted(PipelineError):
     """A run through Jobmon was interrupted while Jobmon ran it.
 
-    The bridge turns SIGTERM, or a ``KeyboardInterrupt`` from Jobmon, into an orderly
-    stop: it records the steps whose results were already written and reports every
-    other submitted step as failed or skipped. Running the pipeline again continues the
-    run from what was recorded. The bridge does not cancel the Jobmon workflow, so its
-    jobs that had started on compute nodes can still be running.
+    The bridge turns SIGTERM, SIGHUP, the alarm at half the settle margin before a Slurm
+    allocation ends, or a ``KeyboardInterrupt`` from Jobmon, into an orderly stop: it
+    records the steps whose results were already written and reports every other
+    submitted step as failed or skipped. In this alpha, running the pipeline again
+    runs every step that a step method added again, including the recorded ones. The
+    bridge does not cancel the Jobmon workflow, so its jobs that had started on compute
+    nodes can still be running.
 
     The message names the Jobmon workflow id, or says that the run was interrupted
     before its workflow was bound, and names the run directory. Its ``exit_code`` is
@@ -169,7 +210,7 @@ class RunInterrupted(PipelineError):
     """The bridge's directory for the run, which holds its recipes, results and state
     file (see :mod:`~vivarium.dagger.bridge.state`)."""
     outcomes: dict[str, TaskOutcome]
-    """Every step's outcome from the run, keyed by step name, in pytask's report order."""
+    """Every step's outcome from the run, keyed by step name, in step order."""
 
     def __init__(
         self,
@@ -184,6 +225,10 @@ class RunInterrupted(PipelineError):
         self.workflow_id = workflow_id
         self.run_directory = run_directory
         self.outcomes = outcomes
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild the error with its message and attributes when it is copied or pickled."""
+        return reduce_exception(self)
 
 
 class StepExited(SystemExit):
@@ -209,6 +254,10 @@ class StepExited(SystemExit):
     def __init__(self, step: str, code: str | int | None) -> None:
         super().__init__(code)
         self.step = step
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Rebuild the error with its step and exit code when it is copied or pickled."""
+        return reduce_exception(self)
 
     def __str__(self) -> str:
         """Return a sentence that names the step and its exit code."""
@@ -244,11 +293,13 @@ def run(
         When ``only`` is given, the forced steps are added to it. In a local build, a
         forced step's descendants run again only if one of their inputs changed, so a
         forced step that writes identical bytes leaves them ``SKIP_UNCHANGED``. A string
-        is one step name.
+        is one step name. In this alpha every step that a step method adds is stale on
+        every build, so without ``only`` forcing such a step adds nothing to what runs;
+        with ``only``, the forced steps are added to the selection as above.
     build_kwargs
         Extra keyword arguments passed to
         :func:`~vivarium.dagger.backend.build.build`, and from there to
-        ``pytask.build``. ``jobmon=True`` runs the stale steps through the Jobmon bridge,
+        ``pytask.build``. ``jobmon=True`` runs the steps through the Jobmon bridge,
         unless one of the bridge's
         :data:`~vivarium.dagger.bridge.plugin.LOCAL_ONLY_MODES`, such as ``dry_run``, is
         also set. Such a run passes ``jobmon_resources`` to the build as
@@ -260,7 +311,7 @@ def run(
 
     Returns
     -------
-        Each step's outcome, keyed by step name.
+        Each step's outcome, keyed by step name, in step order.
 
     Raises
     ------
@@ -281,12 +332,19 @@ def run(
         ``only`` or ``force`` names a step that is not in the pipeline, the run goes
         through Jobmon and some step would have no project, ``force`` is given and
         ``pytask.lock`` is not a lockfile pytask accepts, the backend rejects the tasks
-        (for example, a declared env does not resolve), or pytask stops before any step
-        fails. A missing bridge plugin, an unknown step and a step without a project are
-        reported in that order, before anything is built or written. A step has no
-        project when neither ``jobmon_resources`` as described under ``build_kwargs``
-        nor the step's own resources give a non-empty ``"project"``. Every step of the
-        pipeline is checked, not only the steps that would run, and the message names
+        (for example, a declared env does not resolve, or a step depends on a step added
+        after it), or pytask stops before any step fails. A missing bridge plugin, an
+        unknown step and a step without a project are reported in that order, before
+        anything is built or written. A step that depends on a step added after it is
+        reported before pytask starts, so no step runs, and the message names that step
+        and then the step it depends on. The order check ignores steps that depend on
+        each other in a cycle; if no other step is out of order, pytask stops for the
+        cycle. With ``force``, the forced steps' entries are removed from ``pytask.lock``
+        before the pipeline is built, so they are already removed when the pipeline is
+        refused for an env or for step order. A step has no project when neither
+        ``jobmon_resources`` as described under ``build_kwargs`` nor the step's own
+        resources give a non-empty ``"project"``. Every step of the pipeline is checked
+        for a project, not only the steps that would run, and the message names
         each step without a project and the three ways to set one: the ``dagger``
         command's ``-P/--project`` (``jobmon_resources={"project": ...}`` when calling
         this function), the definition's ``Pipeline(resources={"project": ...})``, and
@@ -303,9 +361,10 @@ def run(
         outside pytask and pluggy that is not marked with ``__tracebackhide__``, which
         for a step body is the first frame of the step's own code; when no frame
         qualifies, the full traceback is kept. ``failures`` holds each step's own
-        exception, and the first failure in report order is the cause. Each step's entry
-        in the message describes its failure in step terms. A notebook step is
-        described by
+        exception, in step order, and the first of them is the cause. That step is not
+        necessarily the first step that failed, and in a run through Jobmon it can be a
+        step that has no result because the Jobmon run stopped. Each step's entry in the
+        message describes its failure in step terms. A notebook step is described by
         :func:`~vivarium.dagger.frontend.notebook_step.describe_notebook_failure` when
         that returns a description, and a simulation step by
         :func:`~vivarium.dagger.frontend.simulation_step.describe_simulation_failure`
@@ -394,7 +453,12 @@ def preview(
     """Return the plan for ``pipeline``, with each reason's node named in pipeline terms.
 
     Like the backend :func:`~vivarium.dagger.backend.preview.preview`, this runs nothing
-    and writes no output. Like :func:`run`, it first freezes ``pipeline`` and plans
+    and writes nothing under the pipeline's state root once the pipeline has run, not
+    even pytask's file-hash cache, so it is safe while a run of the same pipeline holds
+    its lock. On a pipeline that never ran, it creates the state root, its
+    ``pytask.toml``, pytask's ``.pytask`` folder and the run's output folder, which
+    stays empty, and no other file. Like
+    :func:`run`, it first freezes ``pipeline`` and plans
     that snapshot, so a step added to ``pipeline`` afterwards is not in this plan. Each
     reason's ``node`` is relabeled. A file the pipeline's registry knows reads
     ``file '<key>'`` (``run directory '<key>'`` for a simulation's run directory), a
@@ -416,16 +480,17 @@ def preview(
 
     Returns
     -------
-        One :class:`~vivarium.dagger.backend.preview.StepPreview` per step, in
-        pytask's report order.
+        One :class:`~vivarium.dagger.backend.preview.StepPreview` per step, in step
+        order.
 
     Raises
     ------
     PipelineError
         If ``only`` names a step that is not in the pipeline, the backend rejects the
-        tasks, or pytask cannot collect or plan them, as for :func:`run`. When the
-        backend raises :class:`~vivarium.dagger.backend.preview.PlanFailed`, the
-        error's ``exit_code`` is that error's; otherwise it is ``None``.
+        tasks, as it does when a step depends on a step added after it, or pytask cannot
+        collect or plan them, as for :func:`run`. When the backend raises
+        :class:`~vivarium.dagger.backend.preview.PlanFailed`, the error's ``exit_code``
+        is that error's; otherwise it is ``None``.
     TypeError
         If ``pipeline`` is not a :class:`~vivarium.dagger.frontend.builder.Pipeline`,
         as for :func:`run`.
@@ -552,7 +617,7 @@ def _raise_for_bridge_stop(session: Session, result: dict[str, TaskOutcome]) -> 
         stopped = f"while Jobmon ran its workflow {state.workflow_id}"
     raise RunInterrupted(
         f"The run through Jobmon was interrupted {stopped}. Its run directory is "
-        f"{state.workdir}. Run the pipeline again to continue.",
+        f"{state.workdir}. Run the pipeline again to run it again.",
         workflow_id=state.workflow_id,
         run_directory=state.workdir,
         outcomes=result,
@@ -574,9 +639,9 @@ def _reset(root: Path, steps: set[str]) -> None:
 
 
 def _failures(session: Session) -> dict[str, BaseException]:
-    """Return each failed step's exception by step name, trimmed to its first user frame."""
+    """Return each failed step's trimmed exception by step name, in step order."""
     failures: dict[str, BaseException] = {}
-    for report in session.execution_reports:
+    for report in reports_in_task_order(session):
         error = None if report.exc_info is None else report.exc_info[1]
         if report.outcome == TaskOutcome.FAIL and error is not None:
             failures[report.task.name] = _trimmed(error)
@@ -615,7 +680,7 @@ def _step_description(task: Task, error: BaseException) -> str:
             return (
                 f"{describe_exit(returncode)}; its output is in pytask's report for the step."
             )
-    return _describe(error)
+    return _describe(task.name, error)
 
 
 def _command_returncode(error: BaseException) -> int | None:
@@ -637,12 +702,13 @@ def _command_returncode(error: BaseException) -> int | None:
     return None
 
 
-def _describe(error: BaseException) -> str:
-    """Return ``error``'s type and message, from ``exc_type`` and ``exc_message`` if set."""
+def _describe(step: str, error: BaseException) -> str:
+    """Return ``error``'s type and message, without a leading ``Step '<step>': ``."""
     exc_type = getattr(error, "exc_type", None)
     exc_message = getattr(error, "exc_message", None)
     kind = type(error).__name__ if exc_type is None else str(exc_type)
     message = str(error) if exc_message is None else str(exc_message)
+    message = message.removeprefix(f"Step {step!r}: ")
     return f"{kind}: {message}" if message else kind
 
 

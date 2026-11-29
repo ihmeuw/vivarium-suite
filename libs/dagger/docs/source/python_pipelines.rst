@@ -6,26 +6,61 @@ Running a Python pipeline
 
 The ``dagger`` command runs a Python pipeline definition from the command line, as it
 runs a workflow YAML file (see :doc:`dagger`). It can preview which steps a run would
-execute and why, run every stale step or only the steps that a named step needs, and
-force a step to run even when it is current. It is installed with ``vivarium-dagger``.
+execute and why, run every step or only the steps that a named step needs, force named
+steps to run, print what each step reads, writes and runs, and draw the steps and the
+files between them as a graph. It is installed with ``vivarium-dagger``. This version
+is an alpha that runs every step on every run; `What the alpha does`_ says what that
+means.
 
 ``-c/--config`` tells the two apart: a value ending in ``.yaml`` or ``.yml`` is a
-workflow YAML file, and anything else is a pipeline definition. ``dagger preview`` and
-``dagger force`` take only pipeline definitions, and ``dagger restart`` takes only the
-output directory of a YAML workflow. The options of ``dagger run`` that override a YAML
-file's settings are refused for a pipeline definition, except ``-P/--project``,
-``-q/--queue`` and ``-m/--max-attempts``, which a pipeline definition uses when it runs
-through Jobmon. ``--until`` and ``--local`` are refused for a YAML file. Each refusal
-exits with status 2.
+workflow YAML file, and anything else is a pipeline definition. ``dagger preview``,
+``dagger force``, ``dagger show`` and ``dagger graph`` take only pipeline definitions,
+and ``dagger restart`` takes only the output directory of a YAML workflow. The options
+of ``dagger run`` that override a YAML file's settings are refused for a pipeline
+definition, except ``-P/--project``, ``-q/--queue`` and ``-m/--max-attempts``, which a
+pipeline definition uses when it runs through Jobmon. ``--until`` and ``--local`` are
+refused for a YAML file. Each refusal exits with status 2.
 
-By default, ``dagger run`` and ``dagger force`` run a pipeline definition's stale steps
+By default, ``dagger run`` and ``dagger force`` run a pipeline definition's steps
 through Jobmon, as one Jobmon workflow, with each step on a compute node (see
 `Running through Jobmon`_). With ``--local``, they run the steps in this process
 instead. ``dagger preview`` never runs anything and never uses Jobmon.
+:doc:`troubleshooting` covers problems that people meet in a run, most of them in a
+run through Jobmon.
 
 .. contents::
    :local:
    :depth: 1
+
+.. _what_the_alpha_does:
+
+What the alpha does
+-------------------
+
+This version of ``dagger`` is an alpha. Every step that a step method adds (python,
+notebook, command and simulation steps) runs on every ``dagger run`` and ``dagger
+force``, both with ``--local`` and through Jobmon. A step cannot yet declare a
+fingerprint of its code, so ``dagger`` gives each such step a new code identity on every
+build, and pytask counts every step as stale. A task added with
+:meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task` keeps the code identity it
+was built with, so it can be skipped. In detail:
+
+- ``--until`` is the only way to leave steps out of a run.
+- ``dagger preview`` shows the steps in the order the definition adds them, with
+  pytask's reasons, and every step as ``run``, except the steps that ``--until`` leaves
+  out, which it shows as ``skip <step>: not selected``. ``dagger show`` and
+  ``dagger graph`` show which file each step reads from which step.
+- ``dagger force`` runs the named steps, which would run anyway, so it runs the same
+  steps as ``dagger run``.
+- After a step fails or a run is interrupted, the next run runs every step again,
+  including the steps that had finished. ``dagger restart``, which continues a YAML
+  workflow from where it stopped, does not take a pipeline definition.
+- There is no pin of a run's inputs, no record of where an output came from, no check of
+  the GBD release a step used, and no early cutoff, which would let the steps after a
+  step whose output came out unchanged skip.
+
+The sections below say where a rule about skipping a step applies only once a step can
+declare a fingerprint of its code.
 
 Pipeline definitions
 --------------------
@@ -59,14 +94,28 @@ root and a run name, adds each step to it with a method such as
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_python_step`, and returns the
 pipeline. Add a step after the steps that produce the files it reads. A step
 reads a file that no step produces through the pipeline's root inputs (see
-:doc:`root_inputs`). A step's outputs go under ``<output root>/<run name>``. The
+:doc:`root_inputs`). A step's outputs go under ``<output root>/<run name>``: an output
+key is a path relative to that directory, and a step whose output would land outside it
+(with ``..``, an absolute path outside it, or a symbolic link to another place), inside
+another step's output, or on a root input or a folder that holds one is refused when it
+is added. A file outside the run is a root input. The
 pipeline's root, the directory that holds its pytask state, is
-``<output root>/.dagger/<run name>``, so two runs with different run names under one
-output root keep separate state. Pass ``state=`` to the
-``Pipeline`` to put the root somewhere else; it must be an absolute path, so that the
-state does not depend on the directory ``dagger`` is run from. Building the output root
-from the definition file's own location, as the example below does, keeps the outputs
-and the state next to the definition.
+``<output root>/.dagger/<run name>``, so two runs under one output root whose run names
+name different directories, neither inside the other, keep separate state. Pass
+``state=`` to the ``Pipeline`` to put the root somewhere else; it must be an absolute
+path, so that the state does not depend on the directory ``dagger`` is run from. Building
+the output root from the definition file's own location, as the example below does, keeps
+the outputs and the state next to the definition.
+
+The run's output directory, ``<output root>/<run name>``, can be a symbolic link to a
+directory inside the output root. A ``Pipeline`` whose run directory a symbolic link puts
+outside the output root, or in ``<output root>/.dagger``, is refused when it is made, and
+so is one whose ``.dagger`` is a link to its run's output directory. ``dagger`` does not
+check a link from one run's output directory to another's, a ``.dagger`` that is a link
+to a directory inside a run's output directory, run names that name one directory
+(``run1`` and ``./run1``), or nested run names (``a`` and ``a/b``). Avoid these, because
+two runs would then share an output directory or state, one run would write inside the
+other's output directory, or a run's outputs would hold the state of every run.
 
 Write a definition with the step methods. The lower layer under them,
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`, adds a task that was compiled
@@ -93,14 +142,20 @@ Previewing a run
 
    $ dagger preview -c pipeline.py
 
-``dagger preview`` runs nothing and writes no output. It prints one line per step, in
-the order pytask would run them. A step that would run is printed as ``run <step>``,
-followed by pytask's reasons, separated by semicolons. A step that would not run is
-printed as ``skip <step>``, followed by why: ``unchanged``, or ``not selected`` when
-``--until`` leaves it out. A last line, such as ``2 of 3 steps would run.``, counts
-the steps that would run. Each reason names a file by its key, a step's code as
-``code of '<step>'``, and a step as ``step '<step>'``, never by a file path. For this
-example, before its first run, the output starts like this::
+``dagger preview`` runs nothing and writes nothing under the state root of a pipeline
+that has run, so it is safe while ``dagger run`` works on the same pipeline. On a
+pipeline that never ran, it creates the state root, its ``pytask.toml``, pytask's
+``.pytask`` folder with pytask's database, and the run's empty output folder, and it
+writes no output file. It prints one line per step, in the order the definition adds the steps. A
+step that would run is printed as ``run <step>``, followed by pytask's reasons,
+separated by semicolons. A step that would not run is printed as
+``skip <step>: not selected``, because ``--until`` leaves it out. In the alpha every
+other step would run; once a step can declare a fingerprint of its code, a step whose
+inputs and code are unchanged will print as ``skip <step>: unchanged``. A last line,
+such as ``2 of 3 steps would run.``, counts the steps that would run. Each reason names
+a file by its key, a step's code as ``code of '<step>'``, and a step as
+``step '<step>'``, never by a file path. For this example, before its first run, the
+output starts like this::
 
     run  population: code of 'population' has no recorded state; step 'population' has no recorded state; file 'population.parquet' is missing
     run  adults: step 'population' would run first
@@ -112,6 +167,81 @@ pytask's own output is not shown while ``dagger preview`` plans. If pytask stops
 for a reason other than the errors listed under `Errors in a definition or a command`_,
 for example because a step's input file is missing, ``dagger`` writes pytask's output to
 standard error, followed by a line naming pytask's exit code, and exits with status 1.
+
+Showing what a definition compiled to
+-------------------------------------
+
+.. code-block:: console
+
+   $ dagger show -c pipeline.py
+
+``dagger show`` prints what each step reads, writes and runs, without running anything
+or writing anything. Like ``dagger preview``, it exits with status 2 if the pipeline's
+root cannot be written, if a step is added before a step it depends on, or if steps
+depend on each other in a cycle, with the message a preview gives. Each step is a block
+of labeled lines, in the order the definition adds the steps: the step's name and kind,
+and its env if it has one; one ``input`` or ``output`` line per file; and a ``runs``
+line with the step's whole shell command, or, for a python step, a ``calls`` line with
+the function it calls. An input or output line gives the file's name and, for a file
+that the pipeline knows (an output of a step method or a root input), its file key and
+absolute path; a run directory is shown as ``run directory '<key>' at <path>``. Any
+other file, such as a notebook's source or an output of a task added with
+:meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`, is shown by its path as the
+step gives it, and a node that is not a file by its name. Each further line of a command
+is on its own line below, indented to the same column; a command step's command starts
+with the line that ``dagger`` adds to create the directories of its outputs.
+``dagger show -c pipeline.py STEP...`` prints only the named steps.
+
+This is the output for the command example's own ``pipeline.py``, the definition shown
+in `Steps that run a command`_, not the example above. Run from that example's
+directory, ``dagger show -c pipeline.py adults`` prints::
+
+   Step 'adults' (command step, env /home/user/miniconda3/envs/model)
+     input  script: 'select_adults.py' at /home/user/model/select_adults.py
+     input  population: 'population.csv' at /home/user/model/output/example/population.csv
+     output adults: 'adults.csv' at /home/user/model/output/example/adults.csv
+     runs   mkdir -p /home/user/model/output/example || exit $?
+            python /home/user/model/select_adults.py /home/user/model/output/example/population.csv /home/user/model/output/example/adults.csv
+
+
+Drawing a pipeline's graph
+--------------------------
+
+.. code-block:: console
+
+   $ dagger graph -c pipeline.py graph.mmd
+
+``dagger graph`` draws the definition's steps and the files between them to the file it
+is given, without running anything. The file is the only thing it writes, and, as for
+``dagger show``, it exits with status 2, and writes nothing, if the pipeline's root
+cannot be written, if a step is added before a step it depends on, or if steps depend on
+each other in a cycle. The graph has a node for each step, labeled with its name and
+kind, and a node for each root input that a step reads and for each output that no step
+reads, labeled with its file key. There is one edge from a step to each step that reads
+files it writes, labeled with the keys of those files. The edges from root inputs and to
+final outputs have no label, because their nodes carry the keys. A file that a step
+reads but that is neither written by a step nor a root input, such as a notebook's
+source, is left out.
+
+The file's extension picks the format. ``.mmd`` writes Mermaid text, which GitHub, VS
+Code's Markdown preview and JupyterLab draw as a picture, and ``.md`` writes the same text
+in a Markdown code block. ``.dot`` or ``.gv`` writes Graphviz DOT text. ``.svg``, ``.png``
+and ``.pdf`` write an image and need Graphviz's ``dot`` program on ``PATH``, for example
+from ``conda install graphviz``; without it, ``dagger`` refuses these extensions and
+names the formats that work. If ``dot`` fails, no file is written. From Python,
+:func:`~vivarium.dagger.frontend.drawing.graph` does the same for a ``Pipeline``.
+
+For the example above, ``graph.mmd`` holds::
+
+   flowchart LR
+     s0["population<br/>python step"]
+     s1["adults<br/>python step"]
+     s2["summary<br/>python step"]
+     o0[/"summary.csv"/]
+     s0 -->|"population.parquet"| s1
+     s1 -->|"adults.parquet"| s2
+     s2 --> o0
+
 
 Running steps
 -------------
@@ -132,10 +262,10 @@ example it runs ``population`` and ``adults``, and ``summary.csv`` is not writte
 
    $ dagger run -c pipeline.py --local
 
-Without ``--until``, ``dagger run`` runs every stale step. A step whose inputs and code
-are unchanged since it last succeeded is skipped. Every Python step re-runs on
-every build for now, because a step cannot yet declare a fingerprint of its code; until
-it can, this run executes all three steps again.
+Without ``--until``, ``dagger run`` runs every step, so this run executes all three
+steps again. In the alpha every step is stale on every build (see
+`What the alpha does`_). Once a step can declare a fingerprint of its code, a step whose
+inputs and code are unchanged since it last succeeded will be skipped.
 
 ``dagger run`` prints pytask's progress table while the steps run.
 
@@ -146,20 +276,21 @@ Forcing a step
 
    $ dagger force -c pipeline.py --local population
 
-``dagger force`` runs each named step even when it is current, together with every other
-stale step. A step that has never run is run as usual. A step downstream of a forced
-step runs again only if the forced step's output changed. Until a step can declare a
-fingerprint of its code, every Python step is stale on every build, so in this
-example ``adults`` and ``summary`` run as well.
+``dagger force`` runs each named step, together with every other stale step. In the
+alpha every step is stale, so it runs the same steps as ``dagger run``: in this example,
+all three. It is for later, when a step can be current: it will then run a named step
+that a run would skip.
+
+.. _running_through_jobmon:
 
 Running through Jobmon
 ----------------------
 
 Without ``--local``, ``dagger run`` and ``dagger force`` plan the run in this process and
-then run every stale step as a task of one Jobmon workflow on the Slurm cluster. Each task
+then run every step as a task of one Jobmon workflow on the Slurm cluster. Each task
 runs one step on a compute node and waits for the steps it depends on. When the workflow
 ends, ``dagger`` records each step's result in the pipeline's state, exactly as a local
-run does, so a later run, with or without ``--local``, skips a step that is current.
+run does. In the alpha a later run still runs every step again.
 
 .. code-block:: console
 
@@ -217,6 +348,30 @@ Every step needs a project. If some step would have none, ``dagger`` names each 
 and the three ways to set a project (``-P``, ``Pipeline(resources=...)``, and the step's
 ``resources=``), and exits with status 2 before anything is written.
 
+From Python
+~~~~~~~~~~~
+
+:func:`~vivarium.dagger.frontend.execution.run` runs a pipeline from Python, for
+example from a script. With ``jobmon=True`` it runs the steps through Jobmon, as
+``dagger run`` does without ``--local``:
+
+.. code-block:: python
+
+   from vivarium.dagger.frontend import load_pipeline, run
+
+   pipeline = load_pipeline("pipeline.py")
+   run(pipeline, jobmon=True, jobmon_resources={"project": "proj_example"})
+
+``jobmon_resources`` takes the place of ``-P`` and ``-q``, ``jobmon_max_attempts`` the
+place of ``-m``, and ``only=`` the place of ``--until``. A run from Python needs the
+``cluster`` extra and a compute node with ``/opt/slurm/bin`` on ``PATH``, as the command
+does. :func:`~vivarium.dagger.frontend.execution.run` returns each step's outcome. It
+raises :class:`~vivarium.dagger.frontend.execution.StepFailed` when a step fails,
+:class:`~vivarium.dagger.frontend.execution.StepExited` when a step ends the process,
+:class:`~vivarium.dagger.frontend.execution.RunRefused` when another run holds the lock,
+and :class:`~vivarium.dagger.frontend.execution.RunInterrupted` when the run is
+interrupted.
+
 When a run through Jobmon stops
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -230,13 +385,24 @@ Only one run through Jobmon works on a pipeline's root at a time. A second one, 
 or from another user, stops before it plans anything, prints the lock file and who holds
 it, and exits with status 1. A run with ``--local`` and a preview take no lock.
 
-If the ``dagger`` process gets SIGTERM while the workflow runs, as Slurm sends at the end
-of the allocation's time, it stops waiting for the workflow, records the steps that
-finished, prints ``Interrupted.`` with the Jobmon workflow id, and says that running the
-same command again continues the run. It exits with status 130. The workflow is not
-cancelled, so its jobs that already started can still be running; the next run warns
-about them. If you press Ctrl-C while the workflow runs, Jobmon asks whether to stop;
-if you confirm, the run stops in the same way.
+In a Slurm allocation, ``dagger`` stops waiting for the workflow five minutes before the
+allocation ends, records the steps that finished, and reports the others. Running the
+same command again runs every step again, including the steps that finished. A run
+started from Python can change the five minutes with
+:func:`~vivarium.dagger.frontend.execution.run`'s ``jobmon_settle_margin=``, in seconds.
+Jobmon counts this time from when it starts to schedule the workflow's jobs, so a
+workflow that takes long to submit stops correspondingly later, and the margin must
+leave room for that. If the ``dagger`` process gets SIGTERM or SIGHUP while the workflow
+runs, it stops waiting in the same way, prints ``Interrupted.`` with the Jobmon workflow
+id, and says to run the same command again to run the pipeline again. It exits with
+status 130. A signal that the process already ignores, as SIGHUP is under ``nohup``,
+stays ignored. In a Jupyter or IPython kernel, a signal does not stop the wait, and only
+the margin before the allocation ends does. If the connection of an interactive
+``srun --pty`` session drops, Slurm kills ``dagger`` at once and nothing is recorded, so
+run a long build in a batch job, or start ``srun`` inside ``tmux`` or ``screen`` on the
+login node. The workflow is not cancelled, so its jobs that already started can still be
+running; the next run warns about them. If you press Ctrl-C while the workflow runs,
+Jobmon asks whether to stop; if you confirm, the run stops in the same way.
 
 Simulation steps
 ----------------
@@ -281,7 +447,20 @@ in the run directory, where the consumers expect it. The partial run stays besid
 simulation again; the step does not resume a partial run.
 
 The step replaces its run directory on every successful run, so no other step may write
-under it.
+under it: an output inside it, declared by another step in either order, is refused when
+the second of the two steps is added. The scratch folder
+``<run directory>.psimulate`` is replaced on every run too; dagger does not check it, so
+do not put other outputs there.
+
+The step's command runs psimulate and then a check that confirms that every simulation
+finished and moves the run to the run directory. The command names the check's script
+as ``"$DAGGER_COLLECT_SIMULATION"``, an environment variable that ``dagger`` sets when
+it runs the step, and ends with a comment that holds a hash of the script, so that a
+change to the check changes the command. A command copied from ``dagger show`` therefore
+does not run by hand as it is. Without that variable, the shell runs psimulate and then
+stops at the check with a message that names ``DAGGER_COLLECT_SIMULATION``, and the run
+stays in ``<run directory>.psimulate``. Run the step with ``dagger`` instead, for
+example with ``dagger run --until`` and the step's name.
 
 ``options`` holds psimulate's options for ``run``, keyed by long option name with
 ``_`` for ``-``. ``project`` is required. ``backup_freq``, ``hardware``,
@@ -363,7 +542,9 @@ When a step fails
 pytask prints a failure report for each failed step. Its traceback starts in the
 step's own code, and the report includes what the step printed. ``dagger`` then prints one
 line per failed step, with its error's type and message, and lists the steps that did
-not run because a step they depend on failed. The traceback is shown only once. Steps
+not run because a step they depend on failed. Both are in the order the definition adds
+the steps. pytask's reports above them are in the order pytask recorded the steps, which
+in a local run is the order the steps failed. The traceback is shown only once. Steps
 that do not depend on a failed step still run.
 
 For a notebook step whose notebook raised an error, the line names the notebook, the
@@ -399,6 +580,17 @@ status, where psimulate's logs are, and whether the previous complete run was ke
 the check itself failed with an unexpected error, the line names the check and the
 error.
 
+When psimulate started its workers, the line also names the directory of the workers'
+logs, ``<model>/<timestamp>/logs/<launch>/worker_logs`` under the scratch directory
+``<run directory>.psimulate``. That is where to find why a simulation failed. ``dagger``
+does not show the simulation's own traceback, because the simulations run in psimulate's
+Jobmon workers, which write their errors to those log files. A worker that was killed
+for running out of memory or time leaves no traceback at all. ``dagger`` names the
+directory and does not read the files, because their layout belongs to psimulate and to
+the Jobmon Slurm plugin and can change with them. If no workers' log directory exists,
+for example because psimulate failed before it started any workers, or if more than one
+matches, the line names the scratch directory instead.
+
 If pytask stops the build for another reason, for example because its configuration
 file or lockfile under the root cannot be read or a pytask plugin failed, pytask's
 output shows the cause and ``dagger`` names pytask's exit code. (``dagger force`` reads the
@@ -411,8 +603,8 @@ process, for example by calling ``sys.exit``, the build stops there and ``dagger
 the step that exited and its exit code.
 
 If you interrupt a run (Ctrl-C), ``dagger`` says that it was interrupted. The steps that
-finished before the interrupt are recorded, so running the same command again
-continues the run. `When a run through Jobmon stops`_ describes an interrupted run
+finished before the interrupt are recorded, but in the alpha running the same command
+again runs every step again. `When a run through Jobmon stops`_ describes an interrupted run
 through Jobmon.
 
 Exit status
@@ -425,11 +617,14 @@ Exit status
 Code  Meaning
 ====  ===================================================================================
 0     The command succeeded.
-1     A step failed or exited, another run through Jobmon holds the pipeline's root, or
-      the build stopped for another reason, possibly before any step ran.
+1     A step failed or exited, another run through Jobmon holds the pipeline's root,
+      Jobmon stopped the workflow at its time limit, or the build stopped for another
+      reason, possibly before any step ran.
 2     The definition or the command is wrong, or Jobmon cannot run here, and nothing
       ran.
-130   The command was interrupted, also by SIGTERM while Jobmon ran the workflow.
+130   The command was interrupted: by Ctrl-C, or, while ``dagger`` submitted or waited
+      for the Jobmon workflow, by SIGTERM, SIGHUP, or the stop at half the settle
+      margin before the allocation ends.
 ====  ===================================================================================
 
 Errors in a definition or a command
@@ -458,9 +653,15 @@ Each of these exits with status 2 before any step runs:
 - A location's primary data fails the location inputs check (see
   :ref:`location-inputs-helper`).
   ``dagger`` prints only the check's message, which lists each problem by location.
+- A step is added before a step it depends on, for example a notebook step whose
+  notebook a later step writes. A step method refuses an input file key that is neither
+  a root input nor an output of an earlier step, when the step is added, as described
+  above. ``dagger`` checks every other dependency when it builds the pipeline, and
+  ``dagger show`` and ``dagger graph`` check them without building it. The message names
+  the step and then the later step it depends on, and says which to add first.
 - The pipeline cannot be built as defined, for example because a step declares an
-  environment that does not exist or pytask cannot order the steps. ``dagger`` prints
-  the reason.
+  environment that does not exist or steps depend on each other in a cycle. ``dagger``
+  prints the reason.
 - The pipeline's root cannot be created or written, for example because it is an
   existing file or a directory above it is not writable. ``dagger`` checks this before
   pytask starts, without creating anything, and names the root and the reason.
@@ -496,8 +697,8 @@ Every key in the mapping is an output of the step. A later step reads one of the
 naming its key in ``inputs``, as ``summary`` does with ``adults.parquet``. Each output
 is a separate file, so a ``dagger preview`` reason about one output names it by its
 key, such as ``file 'children.csv' is missing``. In this example the line for ``split``
-shows only ``step 'population' would run first``, because ``population`` is a Python
-step and re-runs on every build for now.
+shows only ``step 'population' would run first``, because in the alpha ``population``
+runs on every build.
 
 A step with one output is named after its key by default. A step with more than one
 output has no default name, so pass ``name=``. An output name must be a valid Python
@@ -552,7 +753,7 @@ variable ``${VAR}`` as ``${{VAR}}``, and the ``awk`` program ``'{print $1}'`` as
 ``'{{print $1}}'``. A placeholder that is not an input or output name is refused when
 the definition is loaded, with the valid names and, when one is close, the closest one.
 The command does not have to use every name. An input that it does not name still runs
-the step after the input's producer and makes the step stale when the input changes.
+the step after the input's producer.
 
 The command runs under ``/bin/sh``, not bash, both with ``--local`` and on a compute
 node. On Ubuntu that is dash. Use POSIX sh syntax only: bash forms such as ``[[ ]]``,
@@ -572,12 +773,11 @@ environment ``dagger`` runs in put first, so that the command finds that environ
 ``python`` before the node's. Name the environment whenever the command needs a tool
 from a particular one, so that both kinds of run find the same tool.
 
-The command, with its paths, is part of the step's state, so a changed command makes
-the step stale. A change to a script that the command runs does not, unless the script
-is an input. Declare the script as a root input and pass it through a placeholder, as
-the example does with ``{script}``. Like a Python step, a command step re-runs on
-every build for now, because a step cannot yet declare a fingerprint of its code; these
-rules apply once it can.
+Like every step in the alpha, a command step runs on every build. Once a step can
+declare a fingerprint of its code, a changed command, or a change to any input, will make
+the step stale, but a change to a script that the command runs will not unless the
+script is an input. Declaring the script as a root input and passing it through a
+placeholder, as the example does with ``{script}``, prepares for that.
 
 Before the command runs, ``dagger`` creates the directory of each output. Outputs from
 an earlier run are not removed first, so the command must write every output on every
@@ -591,3 +791,91 @@ line for it gives the status, or the signal that stopped the command:
    Step 'adults' failed: the command exited with status 1; its output is in pytask's report for the step.
 
 The command and its output are in pytask's report for the step.
+
+Notebook steps
+--------------
+
+:meth:`~vivarium.dagger.frontend.builder.Pipeline.add_notebook_step` adds a step that
+runs a Jupyter notebook with papermill in the environment named by ``env``. Use it when
+the work is already a notebook, or when you want to keep the notebook with the outputs
+of every cell as a record of the run.
+
+This example puts a notebook step after a Python step. The ``population`` step writes a
+table, and ``summary`` runs ``summarize.ipynb`` on it:
+
+.. literalinclude:: ../../tests/frontend/notebook_example/pipeline.py
+   :language: python
+   :caption: pipeline.py
+
+The notebook, ``summarize.ipynb``, is in the same directory. Its first cell has the tag
+``parameters``:
+
+.. code-block:: python
+
+   population = None
+   summary = None
+   excluded_age_group = "0-14"
+
+Its second cell sums the rows that are not in the excluded age group:
+
+.. code-block:: python
+
+   import pandas as pd
+
+   frame = pd.read_csv(population)
+   kept = frame[frame["age_group"] != excluded_age_group]
+   pd.DataFrame({"adults": [kept["count"].sum()]}).to_csv(summary, index=False)
+
+It runs like any other definition:
+
+.. code-block:: text
+
+   dagger preview -c pipeline.py
+   dagger run -c pipeline.py --local
+
+``inputs``, ``outputs`` and ``parameters`` map the names of notebook parameters to
+values. In ``inputs`` and ``outputs`` each value is a file key, and the notebook gets
+the absolute path of that file as a ``str``. The notebook reads and writes those paths
+itself. ``parameters`` gives scalar values: a ``str``, a real number, a ``bool`` or
+``None``. Each keeps its Python type, so the string ``"123"`` stays a string. Give the
+notebook a file through ``inputs``, so that the step runs after the step that writes the
+file. A name can be in only one of the three mappings. The notebook runs with its own
+directory as the working directory.
+
+Every name that the step passes must be assigned at the top level of the notebook's
+first cell tagged ``parameters``, by a plain assignment such as ``population = None`` or
+an annotated one such as ``population: str``. papermill puts the values that the step
+passes in a new cell after that cell, so the notebook's own values are the defaults when
+you run it by hand. Assignments in loops, in conditions or through ``globals()`` are not
+counted. The cell must be a code cell that is valid Python, so keep magics and shell
+commands in a later cell. A notebook with no cell tagged ``parameters`` takes no names.
+The step checks this when it is added, so a misspelled name stops the definition before
+any step runs. The error names the step, the notebook and each name that the cell does
+not assign, with the closest name that it does assign (see
+`Errors in a definition or a command`_).
+
+``executed`` is the file key of the executed notebook, which must end in ``.ipynb``. It
+is an output of the step, and the step is named after it unless you give ``name=``. It
+holds the outputs of every cell that ran. The step removes the executed notebook of an
+earlier run before the notebook starts, so an executed notebook found after a failure is
+always from the run that failed. The step does not remove the other outputs of an
+earlier run, so the notebook must write every output on every run. ``dagger`` creates
+the directory of each output, and of the executed notebook, before the notebook runs.
+
+``env`` is required. It names the environment that the notebook runs in, as a conda env
+or venv name or the path to its prefix, and it is checked when the pipeline is built or
+previewed. That environment must have ``papermill`` and ``ipykernel`` installed; the
+environment that ``dagger`` runs in needs neither. The notebook always runs on the
+Python of ``env``: the step makes a temporary Jupyter kernel for it, and the kernel that
+the notebook's metadata names is not used. The example uses ``sys.prefix``, the
+environment that ``dagger`` runs in, so that environment must then have ``papermill``
+and ``ipykernel``.
+
+Like every step in the alpha, a notebook step runs on every build (see
+`What the alpha does`_). ``resources=`` sets the step's compute resources for a run
+through Jobmon, as for the other steps (see `Compute resources`_).
+
+When the notebook raises an error, the step fails, and ``dagger``'s line for it names
+the notebook, the error, the cell, and the path of the executed notebook, which has the
+error's traceback. `When a step fails`_ shows an example and describes a notebook that
+stops before it records an error.

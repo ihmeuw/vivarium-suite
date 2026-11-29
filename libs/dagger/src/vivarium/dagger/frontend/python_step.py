@@ -23,6 +23,7 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any, cast
 
 import pandas as pd
@@ -31,6 +32,7 @@ from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.frontend.command_step import (
     _check_names,
+    _check_nested,
     _check_paths,
     _check_shared_keys,
     _no_output,
@@ -330,11 +332,21 @@ def resolve_reference(reference: str) -> Callable[..., Any]:
     AttributeError
         If the module has no object at the qualified name.
     """
+    module_name, qualname = _split_reference(reference)
+    return _lookup_qualname(importlib.import_module(module_name), qualname)
+
+
+def _split_reference(reference: str) -> tuple[str, str]:
+    """Return ``reference``'s module name and qualified name; reject any other form."""
     parts = reference.split(":")
     if len(parts) != 2 or not all(parts):
         raise ValueError(f"Reference {reference!r} is not of the form 'module:qualname'.")
-    module_name, qualname = parts
-    found: Any = importlib.import_module(module_name)
+    return parts[0], parts[1]
+
+
+def _lookup_qualname(module: ModuleType, qualname: str) -> Callable[..., Any]:
+    """Return the object at the dotted ``qualname`` in the imported ``module``."""
+    found: Any = module
     for attribute in qualname.split("."):
         found = getattr(found, attribute)
     return cast(Callable[..., Any], found)
@@ -375,7 +387,7 @@ def python_step(
         reserved name ``__output__``. The mapping must have at least one entry. Each
         output's parent directory is created when the step runs.
     registry
-        The producer/consumer registry that resolves keys to shared nodes.
+        The producer/consumer registry that resolves file keys to nodes.
     resources
         Jobmon-shaped compute resources, carried on the task for the cluster
         bridge to read later.
@@ -397,20 +409,25 @@ def python_step(
     ------
     vivarium.dagger.backend.wiring.WiringError
         If an input key resolves to no producer and no root input, or an ``outputs``
-        key is a declared root input or resolves to the path of a different key that
-        is already registered. The message starts with ``Step '<name>':``, followed by
-        the registry's message, which names the file key. Raised before any key is
+        key is a declared root input, resolves to a path that is not strictly inside
+        the run's output directory, resolves to a declared root input's path or a
+        folder that holds one (with the messages of
+        :meth:`~vivarium.dagger.backend.wiring.FileRegistry.check_not_root_input`),
+        resolves to the path of another step's output, or resolves to a path inside
+        another step's output or one that contains it. The message starts with ``Step '<name>':``, followed by the
+        registry's message, which names the file key. Raised before any key is
         registered.
     ValueError
         If an ``outputs`` key has an unsupported suffix (the message names the key, and
         with a mapping its output name); ``name`` is empty; the mapping is empty; the
         mapping has more than one entry and ``name`` is ``None``; an input name is
         reserved; an output name is not a valid Python identifier, is a Python keyword,
-        is reserved, or is also an input name; two outputs resolve to one path; or an
-        input and an output are one file. The messages for an empty name, an empty
-        mapping with no name, and several outputs with no name start with
-        ``python_step:``; every other message starts with ``Step '<name>':``. Every one
-        of these is raised before anything is registered.
+        is reserved, or is also an input name; two outputs resolve to one path; one
+        output's path is inside another's (the message names both and says one output
+        cannot hold another); or an input and an output are one file. The messages for
+        an empty name, an empty mapping with no name, and several outputs with no name
+        start with ``python_step:``; every other message starts with ``Step '<name>':``.
+        Every one of these is raised before anything is registered.
     """
     if isinstance(outputs, Mapping):
         return _compile_outputs(target, inputs, dict(outputs), registry, resources, name)
@@ -472,6 +489,7 @@ def _compile_outputs(
     try:
         for key in outputs.values():
             registry.check_output(key)
+        _check_nested(task_name, outputs, output_paths)
         nodes = {output: registry.register_output(key) for output, key in outputs.items()}
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
