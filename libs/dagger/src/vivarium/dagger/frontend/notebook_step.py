@@ -34,8 +34,9 @@ notebook's metadata, are not used. The declared environment therefore needs ``pa
 and ``ipykernel`` installed; the pipeline's own environment needs neither.
 
 The command makes the temporary kernelspec's directory with ``mktemp -d``, in
-``$TMPDIR``, and removes it when the step's shell exits. The directory is left behind
-when the shell is stopped by SIGKILL. The directory is small and safe to delete; a later run neither uses nor removes it.
+``$TMPDIR``, and removes it when the step's shell exits, also after Ctrl-C, SIGTERM or
+SIGHUP. The directory is left behind when the shell is stopped by SIGKILL. It is small
+and safe to delete; a later run neither uses nor removes it.
 
 The command, including every parameter value and path, is hashed with the step, so a
 changed parameter marks the step stale. Code identity defaults to always-stale, as for

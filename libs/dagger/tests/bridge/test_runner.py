@@ -677,20 +677,17 @@ def test_read_result_returns_what_write_result_wrote(
     assert read_result(path) == result
 
 
-def test_runner_command_uses_this_interpreter_and_quotes_paths(tmp_path: Path) -> None:
-    """runner_command starts with sys.executable and '-m vivarium.dagger.bridge.runner', and a payload and result path containing spaces survive shlex.split unchanged."""
-    directory = tmp_path / "with space" / "it's here"
-    payload, result = directory / "a payload.json", directory / f"a result{RESULT_SUFFIX}"
+def test_runner_command_uses_this_interpreter_with_safe_path_and_quotes_paths(
+    tmp_path: Path,
+) -> None:
+    """runner_command starts with sys.executable, '-P' and '-m vivarium.dagger.bridge.runner', and a payload and result path containing spaces survive shlex.split unchanged."""
+    directory = tmp_path / "a dir with spaces"
+    payload = directory / "it's a step.payload.json"
+    result = directory / f"it's a step{RESULT_SUFFIX}"
 
-    command = runner_command(payload, result)
+    argv = shlex.split(runner_command(payload, result))
 
-    assert shlex.split(command) == [
-        sys.executable,
-        "-m",
-        _RUNNER_MODULE,
-        str(payload),
-        str(result),
-    ]
+    assert argv == [sys.executable, "-P", "-m", _RUNNER_MODULE, str(payload), str(result)]
 
 
 def test_capture_paths_sit_beside_the_result(tmp_path: Path) -> None:
@@ -979,7 +976,7 @@ def test_without_sys_path_the_same_target_fails_to_import_on_the_node(tmp_path: 
 
 
 def test_import_note_names_a_sys_path_root_missing_on_the_node(tmp_path: Path) -> None:
-    """A payload whose sys_path holds a directory that does not exist on the node and whose target's module is not importable fails, and the note names that directory, says it was not found on this node and names the module's top-level name."""
+    """A payload whose sys_path holds a directory that does not exist on the node and whose target's module is not importable fails, and the note names that directory, says it was not found on this node and says dagger puts it first on the node's sys.path."""
     missing = tmp_path / "missing"
     top = f"absent_package_{uuid.uuid4().hex[:12]}"
     reference = f"{top}.steps:make"
@@ -997,7 +994,7 @@ def test_import_note_names_a_sys_path_root_missing_on_the_node(tmp_path: Path) -
     assert reference in exc, exc
     assert str(missing) in exc, exc
     assert "not found on this node" in exc, exc
-    assert top in exc, exc
+    assert "first on the node's sys.path" in exc, exc
 
 
 def _failing_module(directory: Path, body: str) -> str:
@@ -1093,54 +1090,57 @@ def test_import_note_for_a_missing_parent_package_under_a_found_root_is_the_root
     assert "Install" not in exc, exc
 
 
-def test_runner_prefers_the_nodes_own_module_to_one_under_the_payloads_sys_path(
+def test_runner_prefers_the_module_under_the_payloads_sys_path_to_one_on_pythonpath(
     tmp_path: Path,
 ) -> None:
-    """When a module of the target's name is importable from the runner's own sys.path and another copy sits under the payload's sys_path, the runner runs the target from its own sys.path."""
-    node_modules = tmp_path / "node_modules"
-    payload_modules = tmp_path / "payload_modules"
-    name = _sys_path_module(node_modules, 1, tmp_path / "observed.json")
-    source = (node_modules / f"{name}.py").read_text().replace("[1]", "[2]")
-    (_mkdir(payload_modules) / f"{name}.py").write_text(source)
-    entries = [str(payload_modules)]
-    recipe = _sys_path_payload("sys_path_step", tmp_path, f"{name}:make", entries)
+    """When a module of the target's name is importable from the runner's PYTHONPATH and another copy sits under the payload's sys_path, the runner runs the target from the payload's sys_path."""
+    modules = tmp_path / "modules"
+    name = _sys_path_module(modules, 1, tmp_path / "observed.json")
+    on_pythonpath = _mkdir(tmp_path / "on_pythonpath")
+    source = (modules / f"{name}.py").read_text()
+    (on_pythonpath / f"{name}.py").write_text(source.replace("[1]", "[2]"))
+    env = _subprocess_env()
+    env["PYTHONPATH"] = os.pathsep.join([str(on_pythonpath), env["PYTHONPATH"]])
+    recipe = _sys_path_payload("preferred_step", tmp_path, f"{name}:make", [str(modules)])
     payload = _write_payload(tmp_path / "step.payload.json", recipe)
     result_path = tmp_path / _RESULT_NAME
-    env = _subprocess_env()
-    env["PYTHONPATH"] = os.pathsep.join([str(node_modules), env["PYTHONPATH"]])
 
     process = _run_runner(payload, result_path, tmp_path / "elsewhere", env)
 
     assert process.returncode == 0, process.stderr
-    assert _read(result_path)["success"] is True
-    product = tmp_path / "out" / "sys_path_step.parquet"
+    result = _read(result_path)
+    assert (result["task"], result["success"]) == ("preferred_step", True), result["exc"]
+    product = tmp_path / "out" / "preferred_step.parquet"
     assert pd.read_parquet(product)["n"].tolist() == [1]
 
 
-def test_main_called_in_process_removes_the_sys_path_entries_it_added(tmp_path: Path) -> None:
-    """After main() runs a python payload in-process whose sys_path holds a directory not on sys.path, sys.path equals what it was before, also when the step raises."""
+def test_main_called_in_process_puts_the_sys_path_entries_first_and_removes_them(
+    tmp_path: Path,
+) -> None:
+    """While main() runs a python payload in-process whose sys_path holds a directory not on sys.path, that directory is first on sys.path, followed by sys.path as it was; afterwards sys.path equals what it was before, also when the step raises."""
     modules = tmp_path / "modules"
     observed = tmp_path / "observed.json"
     name = _sys_path_module(modules, 1, observed)
     assert str(modules) not in sys.path
     before = list(sys.path)
-    statuses: list[int] = []
 
-    for target in ("make", "fail"):
-        recipe = _sys_path_payload(target, tmp_path, f"{name}:{target}", [str(modules)])
+    for target, expected in (("make", 0), ("fail", 1)):
+        observed.unlink(missing_ok=True)
+        reference = f"{name}:{target}"
+        recipe = _sys_path_payload(f"{target}_step", tmp_path, reference, [str(modules)])
         payload = _write_payload(tmp_path / f"{target}.payload.json", recipe)
+        result_path = tmp_path / f"{target}{RESULT_SUFFIX}"
         try:
-            statuses.append(main([str(payload), str(tmp_path / f"{target}{RESULT_SUFFIX}")]))
+            status = main([str(payload), str(result_path)])
+            after = list(sys.path)
         finally:
-            # Dropped, so that the next payload must import the module from sys_path again.
             sys.modules.pop(name, None)
-        assert sys.path == before
-        seen = _observed(observed)
-        assert seen[: len(before)] == before
-        assert str(modules) in seen[len(before) :]
+            # Undo any change here, so a failing check cannot leak into later tests.
+            sys.path[:] = before
 
-    assert statuses == [0, 1]
-    assert _read(tmp_path / f"fail{RESULT_SUFFIX}")["exc_type"] == "ValueError"
+        assert status == expected, _read(result_path)["exc"]
+        assert _observed(observed) == [str(modules), *before], target
+        assert after == before, target
 
 
 def test_main_called_in_process_keeps_a_sys_path_entry_that_was_already_there(
@@ -1163,6 +1163,33 @@ def test_main_called_in_process_keeps_a_sys_path_entry_that_was_already_there(
     assert status == 0, _read(tmp_path / _RESULT_NAME)["exc"]
     assert _observed(observed).count(str(modules)) == 1
     assert sys.path == before
+
+
+def test_runner_started_in_a_directory_holding_a_same_named_module_imports_the_payloads_copy(
+    tmp_path: Path,
+) -> None:
+    """A runner subprocess started by runner_command's command line in a directory that holds a module of the target's name runs the target from the copy under the payload's sys_path, not from the start directory."""
+    modules = tmp_path / "modules"
+    observed = tmp_path / "observed.json"
+    name = _sys_path_module(modules, 1, observed)
+    start = _mkdir(tmp_path / "start")
+    source = (modules / f"{name}.py").read_text()
+    (start / f"{name}.py").write_text(source.replace("[1]", "[2]"))
+    recipe = _sys_path_payload("start_dir_step", tmp_path, f"{name}:make", [str(modules)])
+    payload = _write_payload(tmp_path / "step.payload.json", recipe)
+    result_path = tmp_path / _RESULT_NAME
+
+    # _run_runner runs shlex.split(runner_command(...)), so the command's -P is in effect.
+    process = _run_runner(payload, result_path, start)
+
+    assert process.returncode == 0, process.stderr
+    result = _read(result_path)
+    assert (result["task"], result["success"]) == ("start_dir_step", True), result["exc"]
+    product = tmp_path / "out" / "start_dir_step.parquet"
+    assert pd.read_parquet(product)["n"].tolist() == [1]
+    seen = _observed(observed)
+    assert str(start) not in seen, seen
+    assert str(start.resolve()) not in seen, seen
 
 
 # --- Messages (MIC-7848) ---

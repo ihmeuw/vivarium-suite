@@ -341,8 +341,8 @@ write every output on every run (see "Steps that run a command" in
 keeps its keys, and its ``write`` refuses a key that the file already holds. The command
 therefore finds the artifact from the earlier run and fails on the first key it writes
 again. In the alpha a command step runs on every run, so this happens on the second run
-of the pipeline. A step that failed partway, and Jobmon's next attempt at the same step,
-also start from the half-written file.
+of the pipeline. A step that failed partway, and Jobmon's next attempt at the same step
+when ``-m/--max-attempts`` is 2 or more, also start from the half-written file.
 
 Delete the artifact before you open it. In the script that the step runs:
 

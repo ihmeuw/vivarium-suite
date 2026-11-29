@@ -86,10 +86,14 @@ def runner_command(payload_path: Path, result_path: Path) -> str:
 
     Returns
     -------
-        ``<this interpreter> -m vivarium.dagger.bridge.runner <payload> <result>``, with
-        each part quoted for a POSIX shell.
+        ``<this interpreter> -P -m vivarium.dagger.bridge.runner <payload> <result>``,
+        with each part quoted for a POSIX shell. ``-P`` keeps the directory that the job
+        starts in off the runner's ``sys.path``, so a module there cannot take the place of
+        the step's own module.
     """
-    return shlex.join([sys.executable, "-m", _MODULE, str(payload_path), str(result_path)])
+    return shlex.join(
+        [sys.executable, "-P", "-m", _MODULE, str(payload_path), str(result_path)]
+    )
 
 
 def capture_paths(result_path: Path) -> tuple[Path, Path]:
@@ -182,9 +186,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     removed before the step runs, so a result always belongs to the run whose capture files
     sit beside it. The descriptors, the stream buffering and the working directory are
     restored before it returns, so it can also be called in-process. A python recipe's
-    ``sys_path`` entries that are not on ``sys.path`` are appended to it, after the node's
-    own entries, before the target is imported, and removed again when the step ends, so a
-    module that the node can already import is imported from where the node finds it.
+    ``sys_path`` entries that are not on ``sys.path`` are put at the front of it, in their
+    order, before the target is imported, and removed again when the step ends. The node
+    therefore imports the target's module from the directory that the controller imported
+    it from, as a local run does, and not from a copy elsewhere on the node's ``sys.path``.
+    An entry that is already on ``sys.path`` stays where it is.
 
     Parameters
     ----------
@@ -300,7 +306,7 @@ def _run_step(payload: Payload) -> None:
     os.chdir(payload["cwd"])
     try:
         if payload["kind"] == "python":
-            with _appended_to_sys_path(payload["sys_path"]):
+            with _prepended_to_sys_path(payload["sys_path"]):
                 step = PythonStepRun(_resolve_target(payload), payload["suffix"])
                 step(**decode(payload["kwargs"]))
         elif payload["kind"] == "command":
@@ -332,7 +338,7 @@ def _resolve_target(payload: PythonPayload) -> Callable[..., Any]:
         error.add_note(
             f"{_note_start(payload)}. Its module {module_name!r} was imported {source}, "
             f"and it has no object named {qualname!r}. An older copy of the module may "
-            "come first on the node's sys.path."
+            "come earlier on the node's sys.path."
         )
         raise
 
@@ -374,12 +380,9 @@ def _import_note(payload: PythonPayload, error: BaseException) -> str:
         for root in roots
     )
     directory = "That directory" if len(roots) == 1 else "Those directories"
-    top_level = module.split(".")[0]
     return (
-        f"{start}, from the node's own sys.path, which dagger extends with {places} after "
-        f"the node's own entries. {directory} must be readable from every compute "
-        f"node, and no other module named {top_level!r} may come earlier on the node's "
-        "sys.path, because the first one found is the one imported."
+        f"{start}. dagger puts {places} first on the node's sys.path, unless already "
+        f"there. {directory} must be readable from every compute node."
     )
 
 
@@ -393,20 +396,18 @@ def _missing_dependency(error: BaseException, module: str) -> str | None:
 
 
 @contextmanager
-def _appended_to_sys_path(entries: Sequence[str]) -> Iterator[None]:
-    """Append each of ``entries`` not on ``sys.path``; remove the ones added on exit."""
-    added: list[str] = []
-    for entry in entries:
-        if entry not in sys.path:
-            sys.path.append(entry)
-            added.append(entry)
+def _prepended_to_sys_path(entries: Sequence[str]) -> Iterator[None]:
+    """Put each of ``entries`` not on ``sys.path`` at its front; remove them on exit."""
+    added = [entry for entry in dict.fromkeys(entries) if entry not in sys.path]
+    sys.path[:0] = added
     try:
         yield
     finally:
         for entry in added:
-            # The last occurrence is the one appended here, unless the step moved it.
+            # The entry went in at the front, so its first occurrence is the one this call
+            # added, unless the step moved it; skip it if the step removed it.
             if entry in sys.path:
-                del sys.path[len(sys.path) - 1 - sys.path[::-1].index(entry)]
+                sys.path.remove(entry)
 
 
 @contextmanager
