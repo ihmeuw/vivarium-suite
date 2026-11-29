@@ -423,12 +423,13 @@ psimulate submits its own Jobmon workflow and waits for it to finish. The alloca
 that the step runs in must last for the whole simulation, and so must the step's
 ``resources`` runtime when the definition runs through Jobmon (see
 `Running a simulation step through Jobmon`_). psimulate stops waiting at most 120
-seconds before the allocation's time runs out, with Jobmon's error ``Not all tasks
-completed within the given workflow timeout length``. The step then fails before it can
-check the run, so ``dagger``'s line for the step says only that the step's command
-failed (see `When a step fails`_), and pytask's report for the step has Jobmon's error.
-The step does not cancel the simulations that had started, so they can keep running on
-the cluster.
+seconds before the time of the step's job runs out (with ``--local``, the time of the
+allocation), with Jobmon's error ``Not all tasks completed within the given workflow
+timeout length``. The step then fails before it can check the run. ``dagger``'s line for
+the step is the line for a command that failed before the check wrote a message (see
+`When a step fails`_), and pytask's report for the step has Jobmon's error. The step
+does not cancel the simulations that had started, so they can keep running on the
+cluster.
 
 ``outputs`` names the run directory. A step that reads the simulation's results names
 the same key as an input and receives the run directory's path: a ``pathlib.Path`` in a
@@ -491,28 +492,31 @@ Running a simulation step through Jobmon
 When a pipeline runs through Jobmon, a simulation step is one Jobmon task. The task's job
 runs ``psimulate run`` on a compute node. psimulate submits the simulations as a Jobmon
 workflow of its own and waits for that workflow, so the step's job holds its node until
-the last simulation ends. The ``dagger`` process waits for the step, so the allocation
-that ``dagger`` runs in must also last for the whole simulation.
+the last simulation ends. The ``dagger`` process waits for the step and stops waiting
+five minutes before its own allocation ends (see `When a run through Jobmon stops`_).
+The allocation that ``dagger`` runs in must therefore last for the time that the step
+waits in the queue, the step's whole run, and five minutes more.
 
 The step's ``resources`` are for psimulate's own process, not for the simulations:
 
 - ``runtime`` must be longer than the whole simulation. Add up the time that the
   simulations wait in the queue, the time that they run, including their retries, the
-  120 seconds that psimulate reserves to stop cleanly, and about a minute for psimulate
-  to submit the simulations and for the step to check the run after them. The default,
-  3600 seconds, is enough only for a short simulation.
+  120 seconds that psimulate keeps from the step's own job to stop cleanly, and about a
+  minute for psimulate to submit the simulations and for the step to check the run after
+  them. ``dagger``'s default runtime (see `Compute resources`_) is enough only for a
+  short simulation.
 - ``memory`` is for psimulate's process, which submits the simulations and waits for
-  them. The default, 1 GB, was enough for a toy model of four simulations, whose step
-  used at most 0.44 GB. A step with many more simulations can need more.
+  them. ``dagger``'s default memory was enough for a toy model of four simulations,
+  whose step used at most 0.44 GB. A step with many more simulations can need more.
 - The memory and the run time of each simulation are psimulate's options
   ``peak_memory`` and ``max_runtime``, and how many times psimulate tries each
   simulation is its option ``max_attempts``. Set these in the step's ``options``.
 
 If the step's job has less than 120 seconds left when psimulate starts, psimulate stops
-at once without submitting any simulation. The step then fails, ``dagger``'s line for
-the step says only that the step's command failed, and pytask's report for the step has
-psimulate's error: ``SLURM allocation has <time> remaining, which is less than the 120s
-safety buffer``.
+at once without submitting any simulation. The step then fails with the line for a
+command that failed before the check wrote a message (see `When a step fails`_), and
+pytask's report for the step has psimulate's error: ``SLURM allocation has <time>
+remaining, which is less than the 120s safety buffer``.
 
 For example, for a step whose simulations each take up to eight hours:
 
@@ -527,14 +531,13 @@ For example, for a step whose simulations each take up to eight hours:
        resources={"runtime": 24 * 3600, "memory": 2},
    )
 
-Separately from psimulate's own retries, Jobmon tries each step up to
-``-m/--max-attempts`` times, 2 by default. When you call
-:func:`~vivarium.dagger.frontend.execution.run` from Python, the argument is
-``jobmon_max_attempts``. When a simulation step fails, Jobmon's next attempt runs the
-whole simulation again, including the simulations that finished in the earlier attempt.
-If that attempt succeeds, the step succeeds, and nothing in ``dagger``'s output shows
-that the first attempt failed. To stop the step after its first failure, pass ``-m 1``.
-``-m`` applies to every step of the run, not only to simulation steps.
+Jobmon's own attempts at each step (``-m/--max-attempts``, see `Compute resources`_)
+are separate from psimulate's ``max_attempts``. When a simulation step fails, Jobmon's
+next attempt runs the whole simulation again, including the simulations that finished
+in the earlier attempt. If that attempt succeeds, the step succeeds, and nothing in
+``dagger``'s output shows that the first attempt failed. To stop the step after its
+first failure, pass ``-m 1``, or ``jobmon_max_attempts=1`` from Python. This applies to
+every step of the run, not only to simulation steps.
 
 When a step fails
 -----------------
