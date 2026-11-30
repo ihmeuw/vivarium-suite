@@ -1933,28 +1933,59 @@ class TestEndToEnd:
 class TestDiscoverLibsDir:
     """Tests for ``_discover_libs_dir``."""
 
-    def test_from_library_subdir(
-        self, make_monorepo: MonorepoFactory, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("git_kind", ["directory", "file"])
+    @pytest.mark.parametrize("start", ["root", "libs", "library"])
+    def test_finds_libs_at_repo_root(
+        self,
+        start: str,
+        git_kind: str,
+        make_monorepo: MonorepoFactory,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Auto-discovery walks up from a library subdir to the libs/ dir holding build-utils."""
-        libs_dir = make_monorepo(
-            {"build-utils": {}, "engine": {"deps": ["vivarium-build-utils"]}}
-        )
-        monkeypatch.chdir(libs_dir / "engine")
+        """Auto-discovery returns <repo root>/libs from the root, libs/, or a library.
+
+        A ``.git`` file (a worktree or a submodule) marks the root like a ``.git``
+        directory does.
+        """
+        libs_dir = make_monorepo({"engine": {}})
+        git = libs_dir.parent / ".git"
+        if git_kind == "directory":
+            git.mkdir()
+        else:
+            git.write_text("gitdir: /elsewhere/.git/worktrees/x\n")
+        cwd = {
+            "root": libs_dir.parent,
+            "libs": libs_dir,
+            "library": libs_dir / "engine",
+        }[start]
+        monkeypatch.chdir(cwd)
         assert dependency_graph._discover_libs_dir(None) == libs_dir
 
-    def test_from_repo_root(
-        self, make_monorepo: MonorepoFactory, monkeypatch: pytest.MonkeyPatch
+    def test_stops_at_nearest_repo_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Auto-discovery finds libs/ when run from the repo root (libs/'s parent)."""
-        libs_dir = make_monorepo({"build-utils": {}})
-        monkeypatch.chdir(libs_dir.parent)
-        assert dependency_graph._discover_libs_dir(None) == libs_dir
+        """A worktree's ``.git`` file wins over the enclosing clone's ``.git`` directory."""
+        # Outer clome
+        (tmp_path / ".git").mkdir()
+        # Inner worktree
+        inner_root = tmp_path / "worktrees" / "feature"
+        (inner_root / "libs" / "engine").mkdir(parents=True)
+        (inner_root / ".git").write_text(f"gitdir: {tmp_path}/.git/worktrees/feature\n")
+
+        monkeypatch.chdir(inner_root / "libs" / "engine")
+        assert dependency_graph._discover_libs_dir(None) == inner_root / "libs"
 
     def test_falls_back_to_cwd_libs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """With no build-utils library anywhere above, discovery falls back to <cwd>/libs."""
+        """With no ``.git`` anywhere above, discovery falls back to <cwd>/libs."""
+        repo_roots = [
+            parent for parent in (tmp_path, *tmp_path.parents) if (parent / ".git").exists()
+        ]
+        assert not repo_roots, (
+            f"tmp_path is inside a git repository at {repo_roots[0]}, so this test "
+            "cannot reach the fallback"
+        )
         monkeypatch.chdir(tmp_path)
         assert dependency_graph._discover_libs_dir(None) == tmp_path / "libs"
 

@@ -1,3 +1,8 @@
+**4.14.4 - 11/30/26**
+
+- Find a monorepo's ``libs/`` directory from the git repository root instead of
+  from a ``libs/build-utils`` directory
+
 **4.14.3 - 11/24/26**
 
 - Build one environment for vivarium_gates_nutrition_optimization instead of two

@@ -336,20 +336,17 @@ def _run_classify_changes(args: argparse.Namespace) -> int:
 def _discover_libs_dir(libs_path: str | None) -> Path:
     """Locate the monorepo ``libs/`` directory.
 
-    Uses ``libs_path`` if given. Otherwise walks up from the cwd looking for a
-    ``libs/`` directory containing a ``build-utils`` library; failing that,
-    treats the cwd as the libs dir if it directly contains ``build-utils``, or
-    returns ``<cwd>/libs``.
+    Uses ``libs_path`` if given. Otherwise walks up from the cwd to the git
+    repository root and returns its ``libs/`` directory; failing that, returns
+    ``<cwd>/libs``.
     """
     if libs_path:
         return Path(libs_path).resolve()
     cwd = Path.cwd().resolve()
     for candidate in (cwd, *cwd.parents):
-        libs = candidate / "libs"
-        # Be sure that this is the monorepo's libs dir, not some other directory
-        # named "libs" that happens to be in the cwd's ancestry
-        if (libs / "build-utils").is_dir():
-            return libs
+        # ``.git`` is a file, not a directory, in a worktree or a submodule.
+        if (candidate / ".git").exists():
+            return candidate / "libs"
     return cwd / "libs"
 
 
