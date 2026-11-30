@@ -374,7 +374,8 @@ def _assert_construct(part: CodePart, file: str, line: int, kind: str) -> None:
     """Assert that the construct of ``kind`` at ``file:line`` stopped the analysis."""
     _assert_not_established(part, file)
     assert part.reason is not None
-    assert f"{file}:{line}: {CONSTRUCTS[kind]}" in part.reason, part.reason
+    phrases: dict[str, str] = {str(key): phrase for key, phrase in CONSTRUCTS.items()}
+    assert f"{file}:{line}: {phrases[kind]}" in part.reason, part.reason
 
 
 @pytest.mark.parametrize("example", list(_EXAMPLES))
