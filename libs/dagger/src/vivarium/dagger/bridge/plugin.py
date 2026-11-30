@@ -71,16 +71,16 @@ cancel the workflow, so its jobs that are already on compute nodes can still be 
 and writing outputs, and the next build prints a warning that names the run. The next
 build runs every step that was not recorded as successful and every step after one, and
 skips any other recorded step whose inputs and code identity are unchanged. A python
-step whose code cannot be placed, and every other kind of step, has an always-stale code
-identity and runs again. If the
-process is killed outright, for example once Slurm's grace period after SIGTERM is over,
-the steps that it had recorded stay in the journal and the next build skips them as it
-skips any other recorded step. A step that was not yet recorded runs again, among them a
-step that finished in the last few seconds before the process was killed. Give that
-process more time than the whole workflow needs. The build gets Slurm's SIGTERM only if it
-is the job's own process: in a batch script, start it with ``exec`` (for example ``exec
-python build.py``). Without ``exec``, the script's shell gets the SIGTERM and exits, and
-Slurm then kills the build at once, as if it had been killed outright.
+step whose code cannot be placed or followed, and every other kind of step, has a code
+identity that is stale on every build and runs again. If the process is killed outright,
+for example once Slurm's grace period after SIGTERM is over, the steps that it had
+recorded stay in the journal and the next build skips them as it skips any other recorded
+step. A step that was not yet recorded runs again, among them a step that finished in the
+last few seconds before the process was killed. Give that process more time than the
+whole workflow needs. The build gets Slurm's SIGTERM only if it is the job's own process:
+in a batch script, start it with ``exec`` (for example ``exec python build.py``). Without
+``exec``, the script's shell gets the SIGTERM and exits, and Slurm then kills the build at
+once, as if it had been killed outright.
 Each run's state file, ``<root>/.pytask/jobmon/<run>/state.json``, gives the run's
 Jobmon workflow id even then (see :mod:`~vivarium.dagger.bridge.state`), and the build
 leaves the run's final state in its configuration under ``bridge_run``. While the

@@ -1,10 +1,9 @@
 """Tests of the code identity that a python step gets, and of builds that use it."""
 
-import importlib
 import os
 import re
 import sys
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import FunctionType, ModuleType
 from typing import cast
@@ -14,6 +13,7 @@ import pytest
 from pytask import PNode, TaskOutcome
 
 from tests.bridge.helpers import LONG_RECORD_INTERVAL, bound_names
+from tests.frontend.conftest import ImportFrom
 from tests.frontend.notebooks import write_source_notebook
 from tests.frontend.simulations import write_branches, write_spec
 from vivarium.dagger.backend.code_identity import CodeIdentityNode
@@ -22,9 +22,6 @@ from vivarium.dagger.bridge import execute
 from vivarium.dagger.frontend import preview, run
 from vivarium.dagger.frontend.builder import Pipeline, freeze
 from vivarium.dagger.harness import FakeJobmon
-
-ImportFrom = Callable[[Path, str], ModuleType]
-"""Import the named module from a directory that is put first on sys.path."""
 
 _CHAIN = ("a.parquet", "b.parquet")
 """The steps of the chain that :func:`_chain` adds, in order."""
@@ -72,30 +69,6 @@ def _chain(module: ModuleType, tmp_path: Path, repository_root: Path | None) -> 
         module.double, inputs={"source": "a.parquet"}, outputs="b.parquet"
     )
     return pipeline
-
-
-@pytest.fixture
-def import_from(monkeypatch: pytest.MonkeyPatch) -> Iterator[ImportFrom]:
-    """Return a function that imports a module from a directory put first on sys.path.
-
-    Every module imported from such a directory is removed from sys.modules after the
-    test, so tests do not share modules, and no bytecode is written next to the files.
-    """
-    directories: list[Path] = []
-    monkeypatch.setattr(sys, "dont_write_bytecode", True)
-
-    def import_module(directory: Path, name: str) -> ModuleType:
-        monkeypatch.syspath_prepend(str(directory))
-        directories.append(directory.resolve())
-        return importlib.import_module(name)
-
-    yield import_module
-    for name, module in list(sys.modules.items()):
-        file = getattr(module, "__file__", None)
-        if not isinstance(file, str):
-            continue
-        if any(Path(file).resolve().is_relative_to(directory) for directory in directories):
-            del sys.modules[name]
 
 
 # Wiring

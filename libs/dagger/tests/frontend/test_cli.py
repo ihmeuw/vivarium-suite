@@ -926,7 +926,7 @@ def test_pytask_stopping_without_a_recorded_error_exits_one_with_a_readable_mess
 
 
 def test_preview_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> None:
-    """'dagger preview -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per stale step, naming artifacts by key and code as "code of '<step>'", with no absolute path, then an '<n> of <m> steps would run.' line."""
+    """'dagger preview -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per stale step, naming artifacts by key and code as "code of '<step>'", then an '<n> of <m> steps would run.' line; the pipeline declares no repository root, so the code reason of step 'a' has a detail in parentheses that says its starting file is outside the repository root, and the only absolute path printed is the one in a code detail."""
     path = _write_definition(tmp_path, _KEYED_CHAIN)
 
     result = _invoke("preview", str(path))
@@ -938,9 +938,11 @@ def test_preview_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> N
     assert lines[0].startswith("run  a: ")
     assert "code of 'a'" in lines[0]
     assert "file 'a.parquet'" in lines[0]
+    assert "outside the repository root" in lines[0]
     assert lines[3] == "3 of 3 steps would run."
-    assert str(tmp_path) not in result.output
-    assert str(tmp_path.resolve()) not in result.output
+    without_details = re.sub(r" \([^()]*\)", "", result.output)
+    assert str(tmp_path) not in without_details
+    assert str(tmp_path.resolve()) not in without_details
 
 
 def test_preview_writes_no_output_and_prints_no_pytask_output(tmp_path: Path) -> None:
