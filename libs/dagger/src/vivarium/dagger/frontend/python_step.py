@@ -20,7 +20,7 @@ so in this cut a step re-runs on every build.
 
 import importlib
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -427,7 +427,20 @@ def python_step(
         cannot hold another); or an input and an output are one file. The messages for
         an empty name, an empty mapping with no name, and several outputs with no name
         start with ``python_step:``; every other message starts with ``Step '<name>':``.
-        Every one of these is raised before anything is registered.
+        Every one of these is raised before anything is registered. Also if ``target``
+        cannot be called with the input names as keyword arguments, as
+        :meth:`inspect.Signature.bind` decides: an input name that is not a parameter of
+        ``target``, or a required parameter that no input gives. The message starts
+        with ``Step '<name>':`` and names ``target``, the parameter, and the input names.
+        A target whose signature :func:`inspect.signature` cannot read is not checked.
+        A decorated target is checked against the signature of the wrapper that the step
+        calls, not the function it wraps, so a wrapper that takes ``**kwargs`` accepts
+        any input names, and a wrapper without a readable signature, such as
+        :func:`functools.lru_cache`'s, is not checked.
+        This check comes after the checks of the step's name, input and output names,
+        suffixes and shared keys, and after the inputs are resolved, so those errors
+        take precedence. It comes before the outputs are checked against the registry
+        and registered.
     """
     if isinstance(outputs, Mapping):
         return _compile_outputs(target, inputs, dict(outputs), registry, resources, name)
@@ -442,6 +455,10 @@ def python_step(
             raise _reserved_name(task_name, param, "inputs")
     try:
         dependencies = {param: registry.resolve_input(key) for param, key in inputs.items()}
+    except WiringError as error:
+        raise WiringError(f"Step {task_name!r}: {error}") from None
+    _check_signature(task_name, target, inputs)
+    try:
         node = registry.register_output(outputs)
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
@@ -455,6 +472,30 @@ def python_step(
         resources={} if resources is None else resources,
         env=None,
     )
+
+
+def _check_signature(
+    task_name: str, target: Callable[..., Any], input_names: Iterable[str]
+) -> None:
+    """Raise ValueError if ``target`` cannot take ``input_names`` as keyword arguments."""
+    names = list(input_names)
+    try:
+        signature = inspect.signature(target, follow_wrapped=False)
+    except (ValueError, TypeError):
+        # Some builtins and C callables have no readable signature; leave them to run.
+        return
+    try:
+        signature.bind(**dict.fromkeys(names))
+    except TypeError as error:
+        listed = (
+            f"The step's inputs are {_joined([repr(name) for name in names])}."
+            if names
+            else "The step has no inputs."
+        )
+        raise ValueError(
+            f"Step {task_name!r}: target {_label(target)} cannot take the step's inputs "
+            f"as keyword arguments: {error}. {listed}"
+        ) from None
 
 
 def _compile_outputs(
@@ -486,6 +527,7 @@ def _compile_outputs(
         raise WiringError(f"Step {task_name!r}: {error}") from None
     output_paths = {output: registry.path_for(key) for output, key in outputs.items()}
     _check_paths(task_name, input_keys, dependencies, outputs, output_paths)
+    _check_signature(task_name, target, input_keys)
     try:
         for key in outputs.values():
             registry.check_output(key)
