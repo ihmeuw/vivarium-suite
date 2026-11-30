@@ -87,7 +87,7 @@ class Pipeline:
         :func:`~vivarium.dagger.frontend.root_inputs.location_inputs` returns, or
         several merged into one.
     state
-        Absolute directory for the run's pytask configuration, state database, lockfile
+        Absolute directory for the run's pytask configuration, lockfile, file-hash cache
         and run lock. Defaults to ``<output root>/.dagger/<run name>``, with the output
         root resolved.
     resources
@@ -103,7 +103,9 @@ class Pipeline:
         such file changed can skip the step. A relative path is resolved against the
         current directory when the pipeline is made. Defaults to none: then only the
         directories of editable installs are first-party, and a python step whose code
-        is in an undeclared repository runs on every build.
+        is in an undeclared repository runs on every build. The lockfile also names each
+        file under the repository root and not under the output root as ``repo:<path>``,
+        so changing the root makes the steps that read those files run again.
 
     Raises
     ------
@@ -156,7 +158,7 @@ class Pipeline:
         self._output_root = root
         self._run_name = run_name
         self._state = state_dir
-        self._registry = FileRegistry(root, run_name, root_inputs)
+        self._registry = FileRegistry(root, run_name, root_inputs, repository_root=repository)
         self._resources: dict[str, Any] = {} if resources is None else dict(resources)
         self._repository_root = repository
         self._tasks: list[Task] = []
@@ -591,7 +593,7 @@ class _PipelineSnapshot:
     """Hold the fixed tasks, state directory, registry and resources that one run reads."""
 
     tasks: Sequence[Task]
-    # The absolute directory for pytask's configuration, state database and lockfile.
+    # The absolute directory for pytask's configuration, lockfile and file-hash cache.
     root: Path
     # Without a registry, preview names files by path.
     registry: FileRegistry | None = None

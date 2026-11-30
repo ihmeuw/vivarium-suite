@@ -198,6 +198,19 @@ def lockfile_entries(root: Path) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in lockfile.get("task", [])}
 
 
+def lockfile_entries_without(root: Path, directory: Path) -> dict[str, dict[str, Any]]:
+    """Return :func:`lockfile_entries` of ``root`` with ``directory``'s resolved path replaced.
+
+    A file outside the output root is saved under its absolute path, so the entries of
+    two builds in two directories are equal only once each directory is replaced.
+    """
+    text = json.dumps(lockfile_entries(root))
+    entries: dict[str, dict[str, Any]] = json.loads(
+        text.replace(directory.resolve().as_posix(), "<directory>")
+    )
+    return entries
+
+
 def journal_ids(root: Path) -> set[str]:
     """Return the task ids in ``root``'s lockfile journal, or none if there is none."""
     path = root / JOURNAL

@@ -246,8 +246,8 @@ def simulation_step(
 
     try:
         inputs: dict[str, PathNode] = {
-            _SPEC_INPUT: file_node(spec_path),
-            _BRANCHES_INPUT: file_node(branches_path),
+            _SPEC_INPUT: file_node(spec_path, **registry.saved_name_roots),
+            _BRANCHES_INPUT: file_node(branches_path, **registry.saved_name_roots),
         }
         artifact_path: Path | None = None
         if artifact is not None:

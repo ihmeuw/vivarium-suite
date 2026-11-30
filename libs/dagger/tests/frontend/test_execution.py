@@ -5,16 +5,18 @@ import subprocess
 import sys
 import traceback
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
-from pytask import ExitCode, NodeNotFoundError, TaskOutcome
+from pytask import ExitCode, NodeNotFoundError, PathNode, TaskOutcome
 
 import vivarium.dagger.frontend.execution
 from tests.frontend.notebooks import broken_env, recorded_errors, write_source_notebook
 from tests.frontend.pipelines import pipeline_of
-from vivarium.dagger.backend.build import TaskExited
+from vivarium.dagger.backend.build import BRIDGE_PLUGIN, TaskExited
 from vivarium.dagger.backend.nodes import file_node
 from vivarium.dagger.backend.preview import Reason, StepPreview
 from vivarium.dagger.backend.task import Task
@@ -436,9 +438,13 @@ def test_two_failing_steps_are_both_reported_and_the_first_is_the_cause(
 
 
 def test_a_failure_raised_by_pytask_keeps_the_full_traceback(tmp_path: Path) -> None:
-    """A failure with no user frame (an input deleted after definition) is still StepFailed, with its full traceback."""
+    """A failure with no user frame (an input that is a plain pytask PathNode, deleted after definition, which pytask itself reports) is still StepFailed, with its full traceback."""
     fixture = build_fixture(tmp_path)
-    pipeline = _pipeline(fixture)
+    # dagger fails a step for a missing declared file itself; pytask still does it for a
+    # node of its own.
+    mid, final = fixture.tasks
+    mid = replace(mid, inputs={"raw": PathNode.from_path(fixture.inputs["raw"].resolve())})
+    pipeline = pipeline_of([mid, final], fixture.state)
     assert run(pipeline) == dict.fromkeys(fixture.steps, TaskOutcome.SUCCESS)
     fixture.inputs["raw"].unlink()
 
@@ -1323,21 +1329,24 @@ def test_step_exited_is_exported_from_the_frontend() -> None:
     assert "StepExited" in frontend.__all__
 
 
-@pytest.mark.usefixtures("without_bridge_plugin")
-def test_run_with_jobmon_but_no_bridge_plugin_raises_before_force_touches_the_lockfile(
-    tmp_path: Path,
+@pytest.mark.parametrize("flags", [{}, {"jobmon": True}], ids=["local", "jobmon"])
+def test_run_without_the_plugin_raises_before_force_touches_the_lockfile(
+    tmp_path: Path, request: pytest.FixtureRequest, flags: dict[str, Any]
 ) -> None:
-    """run(force=..., jobmon=True) without the bridge's plugin raises PipelineError, chained from
-    the backend's ValueError, and leaves pytask.lock byte-identical."""
+    """run(force=...), local or with jobmon=True, without dagger's pytask plugin raises PipelineError that names the plugin's module and the reinstall command, chained from the backend's ValueError, and leaves pytask.lock byte-identical."""
     fixture = build_fixture(tmp_path)
     pipeline = _pipeline(fixture, stable=True)
     run(pipeline)
     lockfile = fixture.state / "pytask.lock"
     before = lockfile.read_bytes()
+    # The first build needs the plugin, so it is taken away only now.
+    request.getfixturevalue("without_bridge_plugin")
 
-    with pytest.raises(PipelineError, match="its pytask plugin is not registered") as excinfo:
-        run(pipeline, force=["mid.parquet"], jobmon=True)
+    with pytest.raises(PipelineError) as excinfo:
+        run(pipeline, force=["mid.parquet"], **flags)
 
+    assert BRIDGE_PLUGIN in str(excinfo.value)
+    assert "pip install -e" in str(excinfo.value)
     assert isinstance(excinfo.value.__cause__, ValueError)
     assert excinfo.value.exit_code is None
     assert lockfile.read_bytes() == before

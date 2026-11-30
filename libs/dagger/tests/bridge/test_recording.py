@@ -35,6 +35,7 @@ from tests.bridge.helpers import (
     journal_holds,
     journal_ids,
     lockfile_entries,
+    lockfile_entries_without,
     make_dir,
     registry,
     remote_failure,
@@ -66,8 +67,9 @@ _EXCEPTION_LINE = f"tests.bridge.step_targets.StepFailure: {step_targets.FAILURE
 _NO_PRODUCT = "no_product_step"
 """Name of the command step that exits 0 without writing its output."""
 
-_NOT_PRODUCED = "The task did not produce the following files"
-"""The start of pytask's message for a step that did not write a declared output."""
+_NOT_WRITTEN = " is missing"
+"""What the failure message of a step says after the path of each declared output that
+the step did not write."""
 
 _WRITES_ONE = "writes_one_of_two"
 """Name of the command step that writes only one of its two declared outputs."""
@@ -285,7 +287,7 @@ class _LooksAtTheRoot(FakeJobmon):
 def test_a_bridged_build_succeeds_and_writes_the_lockfile_entries_of_a_local_build(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """End to end: the harness fixture with stable code identities, built with jobmon=True through FakeJobmon and the real node runner, reports SUCCESS for both steps, and its pytask.lock entries equal those that a local build of an identical fixture writes."""
+    """End to end: the harness fixture with stable code identities, built with jobmon=True through FakeJobmon and the real node runner, reports SUCCESS for both steps, and its pytask.lock entries equal those that a local build of an identical fixture writes, once each fixture's own directory is taken out of the root input's absolute saved name."""
     local = stable_fixture(make_dir(tmp_path / "local"))
     ran = dict.fromkeys(local.steps, TaskOutcome.SUCCESS)
     assert outcomes(build(local.tasks, local.state)) == ran
@@ -297,7 +299,9 @@ def test_a_bridged_build_succeeds_and_writes_the_lockfile_entries_of_a_local_bui
     assert bound_names(fake_jobmon) == [list(bridged.steps)]
     entries = lockfile_entries(bridged.state)
     assert sorted(entries) == sorted(bridged.steps)
-    assert entries == lockfile_entries(local.state)
+    assert lockfile_entries_without(
+        bridged.state, tmp_path / "bridged"
+    ) == lockfile_entries_without(local.state, tmp_path / "local")
 
 
 def test_a_second_bridged_build_reports_skip_unchanged_and_binds_nothing(
@@ -583,25 +587,28 @@ def test_remote_task_failed_keeps_its_message_and_each_keyword() -> None:
 def test_a_command_step_that_exits_zero_without_its_output_is_a_fail_naming_the_file(
     tmp_path: Path,
 ) -> None:
-    """A bridged command step whose command exits 0 but writes no declared output reports FAIL with a NodeNotFoundError whose message says 'The task did not produce the following files' and names the file, and it has no pytask.lock entry."""
+    """A bridged command step whose command exits 0 but writes no declared output reports FAIL with an error whose message names the step and says '<file> is missing', and it has no pytask.lock entry."""
     session, product = _build_a_step_without_its_output(tmp_path)
 
     error = failure_of(report_for(session, _NO_PRODUCT))
     assert isinstance(error, NodeNotFoundError), repr(error)
     message = squashed(str(error))
-    assert squashed(_NOT_PRODUCED) in message
-    assert product.name in message
+    assert squashed(f"Step {_NO_PRODUCT!r}") in message, str(error)
+    assert squashed(product.name + _NOT_WRITTEN) in message, str(error)
     assert _NO_PRODUCT not in lockfile_entries(tmp_path / "state")
 
 
 @pytest.mark.usefixtures("fake_jobmon")
-def test_a_missing_output_report_shows_only_pytasks_message(tmp_path: Path) -> None:
-    """The rendered report of that step shows pytask's missing-output message and no frame from bridge/execute.py or pluggy."""
-    session, _ = _build_a_step_without_its_output(tmp_path)
+def test_a_missing_output_report_shows_only_the_missing_output_message(
+    tmp_path: Path,
+) -> None:
+    """The rendered report of that step shows the message that names the step and says '<file> is missing', and no frame from bridge/execute.py or pluggy."""
+    session, product = _build_a_step_without_its_output(tmp_path)
 
     rendered = _rendered(report_for(session, _NO_PRODUCT))
 
-    assert squashed(_NOT_PRODUCED) in squashed(rendered)
+    assert squashed(f"Step {_NO_PRODUCT!r}") in squashed(rendered), rendered
+    assert squashed(product.name + _NOT_WRITTEN) in squashed(rendered), rendered
     for internal in ("execute.py", "pluggy"):
         assert internal not in rendered, rendered
 

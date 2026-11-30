@@ -7,19 +7,21 @@ pytask's own dry-run protocol, turns every stale step into a recipe with
 :func:`~vivarium.dagger.bridge.payload.payload_for`, and runs the steps as one Jobmon
 workflow in which each step waits for its nearest stale ancestors.
 
-Before pytask runs a step locally, it decides whether the step is stale, checks that the
-step's inputs exist, and creates the parent directory of each output. For a stale step
-with no stale ancestor, planning does all three, so it can create output directories even
-for a step that the bridge then refuses or, with ``force``, fails for a missing input.
-pytask marks every step after a stale step to run without checking its inputs. Unless
+Before pytask runs a step locally, it decides whether the step is stale and creates the
+parent directory of each output, and :mod:`~vivarium.dagger.bridge.plugin` then checks
+that each of the step's inputs exists and can be read. For a stale step with no stale
+ancestor, planning does the first two, so it can create output directories even for a
+step that the bridge then refuses or fails for a missing input. Planning checks the
+inputs of no step, because the plugin's check does not run in a dry run.
+pytask marks every step after a stale step to run. Unless
 such a step is deselected or persisted, it is stale, and the bridge submits it even when a
-local build would skip it because its stale ancestor wrote the same content again. With
-``force``, planning checks the inputs of no step.
+local build would skip it because its stale ancestor wrote the same content again.
 Before it writes anything, the bridge therefore checks the inputs of every stale step
-itself: each input with a file path must exist unless a stale step produces it. A stale
-step with a missing input is reported as FAIL and every stale step after it as
-SKIP_PREVIOUS_FAILED, as a local build reports them, and the bridge submits none of these
-steps. It creates the output directories of every step that it submits before it submits
+itself: each input must exist and be readable
+(:func:`~vivarium.dagger.backend.nodes.node_condition` gives ``"ok"``) unless a stale
+step produces it. A stale step with an input that is missing or cannot be read is
+reported as FAIL and every stale step after it as SKIP_PREVIOUS_FAILED, as a local build
+reports them, and the bridge submits none of these steps. It creates the output directories of every step that it submits before it submits
 anything, so a step whose output directory does not exist yet runs on a node as it does
 locally. pytask's ``max_failures`` and ``stop_after_first_failure`` apply to planning
 and to this input check, so a failure that makes pytask stop the build ends it there and
@@ -106,6 +108,7 @@ from pytask import (
 from vivarium.dagger.backend.build import TASK_KEY
 from vivarium.dagger.backend.env import resolve_env_bin_path
 from vivarium.dagger.backend.lock import RUN_LOCK_NAME, RUN_REFUSED_KEY, RunLocked, run_lock
+from vivarium.dagger.backend.nodes import describe_unusable, node_condition
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.bridge import _jobmon_adapter
 from vivarium.dagger.bridge._jobmon_adapter import JobmonRun, PlanEntry
@@ -255,8 +258,7 @@ def pytask_execute_build(session: Session) -> bool:
     topological order with the steps of each wave sorted by name, and appends the report
     of every step that is not stale to ``session.execution_reports``: unchanged, skipped
     (including steps that a pytask expression or marker expression deselects), persisted,
-    or failed at plan time, such as a step whose input file is missing, together with the
-    steps after it. ``session.config["dry_run"]`` is ``True`` only while planning and is
+    or failed at plan time, together with the steps after it. ``session.config["dry_run"]`` is ``True`` only while planning and is
     ``False`` again afterwards, even if planning raises. With nothing stale, the hook
     stops there: it creates no run directory and binds no workflow. If pytask asks the
     build to stop during planning, after an interrupt or once plan-time failures reach
@@ -264,15 +266,16 @@ def pytask_execute_build(session: Session) -> bool:
     step, the steps it has not reached get no report, and the hook stops there too: it
     creates no run directory and submits none of the stale steps it has already planned.
 
-    Next it checks the inputs of every stale step, because planning checks no input of a
-    step after a stale step and, with ``force``, no input of any step. Each input with a
-    file path must exist unless a stale step produces it. A stale step with a missing
-    input is reported as FAIL, with a plain message that names the step and the path of
-    each missing input and has no traceback or chained error, and every stale step after
+    Next it checks the inputs of every stale step, because planning checks no input of
+    any step. Each input must exist and be readable unless a stale step produces it. A
+    stale step with an input that is missing or cannot be read is reported as FAIL, with
+    a plain message that names the step and the path of each such input, followed by
+    ``is missing`` or ``cannot be read``, and has no traceback or chained error, and
+    every stale step after
     it is reported as SKIP_PREVIOUS_FAILED. A step that planning already reported keeps
     that report. The hook writes nothing for the steps it reports here and does not submit
-    them, although with ``force`` planning can already have created the output directory
-    of such a step that has no stale ancestor. If a failure here makes pytask ask the
+    them, although planning can already have created the output directory of such a step
+    that has no stale ancestor. If a failure here makes pytask ask the
     build to stop (``stop_after_first_failure``, or ``max_failures`` reached), the check
     ends with that step, the steps it has not reached get no report, and the hook submits
     nothing, as when planning stops. Otherwise the other stale steps, including the stale
@@ -343,11 +346,11 @@ def pytask_execute_build(session: Session) -> bool:
     recorded and whose result file is in the run directory, in plan order. Each recorded
     step's report is appended to ``session.execution_reports``. Recording runs, in this
     process, the per-task hooks that a local build runs around a step's body, except setup
-    and the call itself: it logs the step's start, checks that each of its outputs exists,
+    and the call itself: it logs the step's start, checks that each of its outputs exists and can be read,
     hashes its inputs and outputs into the lockfile, and logs its outcome. The output that
     the step wrote on its node is added to the report's sections as captured output of the
     call. A step whose node reports success but which did not write every output is a FAIL
-    with pytask's own message naming the missing outputs, as in a local build. A step that
+    with the plugin's message naming the missing outputs, as in a local build. A step that
     failed on its node is a FAIL whose exception is :class:`RemoteTaskFailed`, with no
     lockfile entry, and pytask marks every step after it as skipped because an ancestor
     failed. A step whose result file cannot be read is a FAIL in the same way, and its
@@ -589,15 +592,17 @@ def _load(node: object, *, is_product: bool) -> Any:
     return node.load(is_product=is_product)
 
 
-def _missing_inputs(session: Session, task: PTask, stale: Set[str]) -> list[str]:
-    """Return the sorted paths of the task's missing inputs that no stale task produces."""
-    missing: list[str] = []
-    for signature in session.dag.predecessors(task.signature):
-        node = session.dag.nodes[signature]
-        produced = not stale.isdisjoint(session.dag.predecessors(signature))
-        if isinstance(node, PPathNode) and not produced and not node.path.exists():
-            missing.append(str(node.path))
-    return sorted(missing)
+def _missing_inputs(session: Session, task: PTask, stale: Set[str]) -> str | None:
+    """Describe the task's missing or unreadable inputs that no stale task produces."""
+    return describe_unusable(
+        f"Step {task.name!r}: these inputs are missing or cannot be read, and no step "
+        "that runs before it writes them:",
+        (
+            session.dag.nodes[signature]
+            for signature in session.dag.predecessors(task.signature)
+            if stale.isdisjoint(session.dag.predecessors(signature))
+        ),
+    )
 
 
 def _check_inputs(session: Session, stale: list[PTask]) -> list[PTask]:
@@ -615,15 +620,10 @@ def _check_inputs(session: Session, stale: list[PTask]) -> list[PTask]:
             # pytask's skipping plugin makes this SKIP_PREVIOUS_FAILED, as in a local build.
             _report_exception(session, task, SkippedAncestorFailed(reason))
             continue
-        missing = _missing_inputs(session, task, stale_signatures)
-        if not missing:
+        message = _missing_inputs(session, task, stale_signatures)
+        if message is None:
             remaining.append(task)
             continue
-        paths = "".join(f"\n    {path}" for path in missing)
-        message = (
-            f"Step {task.name!r}: these inputs do not exist, and no step that runs before "
-            f"it writes them:{paths}"
-        )
         _report_exception(session, task, NodeNotFoundError(message))
         if session.should_stop:
             break
@@ -889,7 +889,7 @@ def _record_ready(
 
     A task is ready when its result file in ``workdir`` can be read and reports success,
     every submitted task upstream of it is in ``recorded``, pytask has not marked it
-    ``skip_ancestor_failed``, and each of its products has a state. Any other task is
+    ``skip_ancestor_failed``, and each of its products exists and can be read. Any other task is
     left as it is, for a later call or for the end of the run, also when reading its
     result or a product's state raises :class:`OSError`. A task whose signature is
     in ``recorded`` is not looked at again.
@@ -933,13 +933,11 @@ def _ready_result(
 
 
 def _products_have_state(session: Session, task: PTask) -> bool:
-    """Check whether each product of ``task`` that can have a state has one."""
-    for signature in session.dag.successors(task.signature):
-        node = session.dag.nodes[signature]
-        # A provisional product has no state of its own; pytask collects it at teardown.
-        if not isinstance(node, PProvisionalNode) and node.state() is None:
-            return False
-    return True
+    """Check whether each product of ``task`` exists and can be read."""
+    return all(
+        node_condition(session.dag.nodes[signature]) == "ok"
+        for signature in session.dag.successors(task.signature)
+    )
 
 
 def _cause(jobmon_run: JobmonRun | None, *, interrupted: bool) -> str:

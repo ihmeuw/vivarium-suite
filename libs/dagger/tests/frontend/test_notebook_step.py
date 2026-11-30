@@ -28,9 +28,11 @@ from tests.frontend.notebooks import (
     write_source_notebook,
 )
 from vivarium.dagger.backend.build import build, outcomes, run_command
+from vivarium.dagger.backend.nodes import FileNode
 from vivarium.dagger.backend.preview import Reason, preview
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
+from vivarium.dagger.frontend.builder import Pipeline, freeze
 from vivarium.dagger.frontend.notebook_step import (
     KERNEL_NAME,
     NotebookParameter,
@@ -696,9 +698,12 @@ def test_name_defaults_to_the_executed_key_and_can_be_overridden(tmp_path: Path)
 
 
 def test_inputs_are_the_source_notebook_and_the_resolved_input_nodes(tmp_path: Path) -> None:
-    """Task.inputs holds the source notebook's file node under '__notebook__' and, under each parameter name, the producing step's own node for a produced key or a node at the file's path for a root input."""
+    """Task.inputs holds the source notebook's file node under '__notebook__' and, under each parameter name, the producing step's own node for a produced key or a node at the file's path for a root input; the source notebook is saved under its absolute path, or as 'repo:<relative>' in a pipeline whose repository root holds it."""
     registry, source = _registry(tmp_path), _source(tmp_path)
     registry.register_output("upstream/table.csv")
+    pipeline = Pipeline(tmp_path / "out", "run1", repository_root=tmp_path)
+    pipeline.add_notebook_step(source, executed=_EXECUTED_KEY, env=_ENV)
+    [in_a_repository] = freeze(pipeline).tasks
 
     task = notebook_step(
         source,
@@ -713,6 +718,10 @@ def test_inputs_are_the_source_notebook_and_the_resolved_input_nodes(tmp_path: P
     assert task.inputs["table_path"] is registry.resolve_input("upstream/table.csv")
     # A root input resolves to a new node on each call, so only its path can match.
     assert _path_of(task.inputs["raw_path"]) == _path_of(registry.resolve_input("raw"))
+    notebook, placed = task.inputs["__notebook__"], in_a_repository.inputs["__notebook__"]
+    assert isinstance(notebook, FileNode) and isinstance(placed, FileNode)
+    assert notebook.saved_name == source.resolve().as_posix()
+    assert placed.saved_name == "repo:notebooks/report.ipynb"
 
 
 def test_outputs_are_the_executed_notebook_and_the_output_nodes(tmp_path: Path) -> None:
