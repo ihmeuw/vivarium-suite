@@ -368,7 +368,9 @@ example from a script. With ``jobmon=True`` it runs the steps through Jobmon, as
    run(pipeline, jobmon=True, jobmon_resources={"project": "proj_example"})
 
 ``jobmon_resources`` takes the place of ``-P`` and ``-q``, ``jobmon_max_attempts`` the
-place of ``-m``, and ``only=`` the place of ``--until``. A run from Python needs the
+place of ``-m``, and ``only=`` the place of ``--until``. A keyword that starts with
+``jobmon`` but is not one of the bridge's keys, such as ``jobmon_max_atempts=1``, raises
+``TypeError`` before anything runs. A run from Python needs the
 ``cluster`` extra and a compute node with ``/opt/slurm/bin`` on ``PATH``, as the command
 does. :func:`~vivarium.dagger.frontend.execution.run` returns each step's outcome. It
 raises :class:`~vivarium.dagger.frontend.execution.StepFailed` when a step fails,
@@ -650,7 +652,10 @@ Each of these exits with status 2 before any step runs:
   inputs and the outputs of the steps defined before the one that reads the key.
   A notebook step that passes a name its notebook's ``parameters`` cell does not
   assign, or passes names to a notebook with no such cell, is rejected with an error
-  that names the step, the notebook and each name.
+  that names the step, the notebook and each name. A Python step whose function cannot
+  take the step's input names as keyword arguments, because an input name is not one of
+  its parameters or a required parameter has no input, is rejected with an error that
+  names the step, the function and the parameter.
 - A step is added to a ``Pipeline`` with the name of a step already added, or with a
   output that a step already added produces. The ``Pipeline`` refuses the step when it
   is added, so the traceback ends on the line of the definition that adds it, and the

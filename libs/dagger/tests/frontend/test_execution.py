@@ -8,6 +8,7 @@ import sys
 import traceback
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -22,6 +23,7 @@ from vivarium.dagger.backend.nodes import file_node
 from vivarium.dagger.backend.preview import Reason, StepPreview
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry
+from vivarium.dagger.bridge.plugin import BRIDGE_KEYS
 from vivarium.dagger.frontend import PipelineError, StepExited, StepFailed, preview, run
 from vivarium.dagger.frontend.builder import Pipeline, _PipelineSnapshot, freeze
 from vivarium.dagger.frontend.execution import _preview, _run
@@ -1661,3 +1663,47 @@ def test_preview_with_only_keeps_step_order_with_the_skipped_steps_in_place(
     assert [(step.name, step.outcome) for step in plan] == [
         (name, would_run if name in ("zeta", "after_zeta") else skip) for name in TEN
     ]
+
+
+# --- Unknown jobmon keywords (MIC-7878) ---
+
+
+def test_run_refuses_a_mistyped_jobmon_keyword_before_anything_is_written(
+    tmp_path: Path,
+) -> None:
+    """run(pipeline, jobmon_max_atempts=1) raises TypeError whose message names the keyword and lists the bridge's keys, runs no step and writes nothing under the pipeline's root or output directory."""
+    p = Pipeline(tmp_path / "out", "run1")
+    p.add_python_step(_constant, inputs={}, outputs="constant.parquet")
+    before = sorted(tmp_path.rglob("*"))
+
+    with pytest.raises(TypeError) as info:
+        run(p, jobmon_max_atempts=1)
+
+    message = str(info.value)
+    assert "jobmon_max_atempts" in message, message
+    for key in BRIDGE_KEYS:
+        assert key in message, message
+    assert not _product(p, "constant.parquet").exists()  # no step ran
+    assert not p.state.exists()
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_run_accepts_every_bridge_key_and_other_pytask_keywords(tmp_path: Path) -> None:
+    """run() with every bridge key that the bridge documents (with jobmon=False, so the run stays local) and an ordinary pytask keyword raises no TypeError and runs the pipeline."""
+    fixture = build_fixture(tmp_path)
+    bridge: dict[str, Any] = {
+        "jobmon": False,
+        "jobmon_cluster": "multiprocess",
+        "jobmon_resources": {"memory": 1},
+        "jobmon_max_attempts": 1,
+        "jobmon_resource_scales": {"memory": 0.5},
+        "jobmon_timeout": 60,
+        "jobmon_settle_margin": 30,
+    }
+    assert set(bridge) == set(BRIDGE_KEYS)
+
+    outcomes = run(_pipeline(fixture), show_locals=True, **bridge)
+
+    assert outcomes == dict.fromkeys(fixture.steps, TaskOutcome.SUCCESS)
+    final = pd.read_parquet(fixture.registry.path_for("final.parquet"))
+    assert final["n"].tolist() == [12, 14, 16]

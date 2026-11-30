@@ -133,6 +133,25 @@ DEFAULT_SETTLE_MARGIN = 300
 and settles, when it does not set ``jobmon_settle_margin``."""
 
 
+def _bridge_defaults() -> dict[str, Any]:
+    """Return a new dict of each of the bridge's configuration keys and its default."""
+    return {
+        "jobmon": False,
+        "jobmon_cluster": DEFAULT_CLUSTER,
+        "jobmon_resources": {},
+        "jobmon_max_attempts": DEFAULT_MAX_ATTEMPTS,
+        "jobmon_resource_scales": None,
+        "jobmon_timeout": None,
+        "jobmon_settle_margin": DEFAULT_SETTLE_MARGIN,
+    }
+
+
+BRIDGE_KEYS: tuple[str, ...] = tuple(_bridge_defaults())
+"""The configuration keys that the bridge reads, as this module's description lists them.
+:func:`~vivarium.dagger.frontend.execution.run` refuses any other keyword that starts
+with ``jobmon``."""
+
+
 @hookimpl
 def pytask_parse_config(config: dict[str, Any]) -> None:
     """Set each of the bridge's configuration keys that the build did not set.
@@ -145,13 +164,8 @@ def pytask_parse_config(config: dict[str, Any]) -> None:
     config
         pytask's configuration for the build.
     """
-    config.setdefault("jobmon", False)
-    config.setdefault("jobmon_cluster", DEFAULT_CLUSTER)
-    config.setdefault("jobmon_resources", {})
-    config.setdefault("jobmon_max_attempts", DEFAULT_MAX_ATTEMPTS)
-    config.setdefault("jobmon_resource_scales", None)
-    config.setdefault("jobmon_timeout", None)
-    config.setdefault("jobmon_settle_margin", DEFAULT_SETTLE_MARGIN)
+    for key, default in _bridge_defaults().items():
+        config.setdefault(key, default)
 
 
 @hookimpl(trylast=True)

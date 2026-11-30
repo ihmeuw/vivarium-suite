@@ -69,7 +69,7 @@ from vivarium.dagger.backend.nodes import RunDirectoryNode
 from vivarium.dagger.backend.preview import PlanFailed, StepPreview
 from vivarium.dagger.backend.preview import preview as backend_preview
 from vivarium.dagger.backend.task import Task, check_unique_task_names
-from vivarium.dagger.bridge.plugin import LOCAL_ONLY_MODES
+from vivarium.dagger.bridge.plugin import BRIDGE_KEYS, LOCAL_ONLY_MODES
 from vivarium.dagger.bridge.state import RUN_STATE_KEY, RunState
 from vivarium.dagger.constants import DEFAULT_RESOURCES
 from vivarium.dagger.frontend.builder import Pipeline, _PipelineSnapshot, freeze
@@ -308,6 +308,9 @@ def run(
         The bridge then lets each step's own
         :attr:`~vivarium.dagger.backend.task.Task.resources` override that key by key.
         The other bridge keys, such as ``jobmon_max_attempts``, pass through unchanged.
+        A keyword that starts with ``jobmon`` must be one of the bridge's keys
+        (:data:`~vivarium.dagger.bridge.plugin.BRIDGE_KEYS`); other keywords go to pytask
+        unchecked.
 
     Returns
     -------
@@ -387,7 +390,10 @@ def run(
         re-raised as itself. Either is raised instead of :class:`StepFailed`.
     TypeError
         If ``pipeline`` is not a :class:`~vivarium.dagger.frontend.builder.Pipeline`,
-        before anything is checked or written.
+        before anything is checked or written; or if a keyword in ``build_kwargs``
+        starts with ``jobmon`` and is not one of the bridge's keys, before anything is
+        reset, planned or written. The message names the keyword and lists the bridge's
+        keys.
     """
     return _run(freeze(pipeline), only=only, force=force, **build_kwargs)
 
@@ -400,6 +406,7 @@ def _run(
     **build_kwargs: Any,
 ) -> dict[str, TaskOutcome]:
     """Build the snapshot ``pipeline``, as :func:`run` describes."""
+    _check_bridge_keywords(build_kwargs)
     _check_unique_steps(pipeline)
     try:
         check_bridge_registered(build_kwargs)
@@ -551,6 +558,24 @@ def _resolve(pipeline: _PipelineSnapshot, steps: str | Iterable[str]) -> set[str
     listed = ", ".join(repr(name) for name in unknown)
     choices = ", ".join(repr(name) for name in valid) or "none"
     raise PipelineError(f"No step named {listed}.{''.join(hints)} Valid steps: {choices}.")
+
+
+def _check_bridge_keywords(build_kwargs: Mapping[str, Any]) -> None:
+    """Raise TypeError for a keyword that starts with ``jobmon`` and is not a bridge key."""
+    unknown = sorted(
+        key for key in build_kwargs if key.startswith("jobmon") and key not in BRIDGE_KEYS
+    )
+    if not unknown:
+        return
+    quoted = [repr(key) for key in unknown]
+    if len(quoted) == 1:
+        names = f"keyword {quoted[0]}"
+    else:
+        names = f"keywords {', '.join(quoted[:-1])} and {quoted[-1]}"
+    raise TypeError(
+        f"run() got an unknown Jobmon {names}. The Jobmon keywords are "
+        f"{', '.join(BRIDGE_KEYS)}."
+    )
 
 
 def _through_bridge(build_kwargs: Mapping[str, Any]) -> bool:
