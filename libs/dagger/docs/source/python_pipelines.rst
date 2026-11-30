@@ -120,11 +120,17 @@ other's output directory, or a run's outputs would hold the state of every run.
 Write a definition with the step methods. The lower layer under them,
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`, adds a task that was compiled
 with a step function directly or built by hand, and ``dagger preview`` names each output
-of such a task, and each input whose file key the pipeline does not know, by path.
+of such a task, and each input whose file key the pipeline does not know, by path. Such a
+task is built from objects of the backend package, ``vivarium.dagger.backend``
+(:class:`~vivarium.dagger.backend.task.Task` and the node functions of
+:mod:`~vivarium.dagger.backend.nodes`), and its outputs are not checked to be inside the
+run's output directory. A definition that uses only the step methods imports nothing
+from the backend.
 
 This example has three steps in a chain. The ``population`` step writes a table,
 ``adults`` reads it, and ``summary`` reads the output of ``adults``. Everything a
-definition needs is imported from ``vivarium.dagger.frontend``:
+definition written with the step methods needs is imported from
+``vivarium.dagger.frontend``:
 
 .. literalinclude:: ../../tests/frontend/pipeline_example/pipeline.py
    :language: python
