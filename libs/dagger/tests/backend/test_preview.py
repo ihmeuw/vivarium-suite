@@ -170,6 +170,21 @@ def test_reason_reads_as_a_short_phrase(node: str, kind: str, phrase: str) -> No
     assert str(Reason(node=node, kind=kind)) == phrase
 
 
+@pytest.mark.parametrize(
+    "detail, phrase",
+    [
+        ((), "n changed"),
+        (("a",), "n changed (a)"),
+        (("a", "b"), "n changed (a; b)"),
+    ],
+)
+def test_reason_reads_with_its_detail_in_parentheses(
+    detail: tuple[str, ...], phrase: str
+) -> None:
+    """str(Reason) ends with the details in parentheses, joined by "; ", and an empty detail leaves the phrase unchanged."""
+    assert str(Reason("n", "changed", detail=detail)) == phrase
+
+
 def test_preview_error_carries_pytasks_message(tmp_path: Path) -> None:
     """When two tasks produce one file, preview's RuntimeError carries pytask's message."""
     src, out = tmp_path / "src.csv", tmp_path / "out.csv"

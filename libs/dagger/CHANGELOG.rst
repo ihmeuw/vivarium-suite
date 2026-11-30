@@ -8,6 +8,8 @@
   change
 - Give each python step a code identity from the first-party files it imports, so a build
   can skip a step whose code is unchanged; a pipeline declares its ``repository_root``
+- Run a python step on every build when its code cannot be followed, such as a process
+  start or a repository file that cannot be parsed, and show the cause in the preview
 
 **0.1.0 - 11/04/26**
 

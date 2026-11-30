@@ -90,7 +90,8 @@ keyword, whose path the analysis computes, and a call of ``open()``, ``read_text
 ``read_bytes()`` adds the path that it is called on; the path must be built from the
 module's own location, ``__file__``, and name an existing file. A first-party file is
 added, an installed file adds nothing, and any other file makes the code part not
-established. So, with ``HERE = Path(__file__).parent``, each of ``open(HERE / "t.txt")``,
+established. A read at import whose path is not computed from ``__file__`` is the ``read``
+construct (see :data:`CONSTRUCTS`). So, with ``HERE = Path(__file__).parent``, each of ``open(HERE / "t.txt")``,
 ``pd.read_csv(HERE / "t.csv")``, ``np.load(HERE / "a.npy")``,
 ``yaml.safe_load(HERE / "c.yaml")``, ``json.load(open(HERE / "c.json"))`` and
 ``(HERE / "c.txt").read_text()`` adds its file.
@@ -130,7 +131,7 @@ also as one target of ``A = B = ...``. A name with a second binding, or whose on
 is of another kind, such as an augmented assignment, a ``for`` or ``with`` target,
 ``:=``, unpacking, an import, a ``def`` or ``class``, ``del``, or an assignment nested in
 one of those blocks, is unknown, and so is ``__file__`` when the module binds it; a path
-that uses an unknown name adds nothing. The value of each part of a module's path
+that uses an unknown name adds no data file. The value of each part of a module's path
 expressions is kept while the module is analysed, so a chain of names that each use the
 one before twice is computed in time linear in its length.
 
@@ -144,8 +145,9 @@ The code part is not established when the starting point is installed code or is
 every first-party root, when an import or a data path resolves to a file that is neither
 first-party nor installed, when two different files would get the same name, or when a
 first-party package that is imported with ``*`` has an ``__all__`` that is not a literal
-list or tuple of strings. A node whose state is not established makes its step run on
-every build.
+list or tuple of strings. It is also not established when a file under the repository
+root holds a construct that the analysis cannot follow; :data:`CONSTRUCTS` gives the
+rules. A node whose state is not established makes its step run on every build.
 
 """
 
@@ -168,9 +170,13 @@ from importlib.machinery import (
     all_suffixes,
 )
 from pathlib import Path, PurePath
-from typing import Any
+from typing import Any, Literal
 
-from vivarium.dagger.backend.code_hash import parse_source, python_code_hash
+from vivarium.dagger.backend.code_hash import (
+    parse_source,
+    python_code_hash,
+    syntax_error_line,
+)
 
 
 @dataclass(frozen=True)
@@ -226,9 +232,8 @@ def code_part(
         The code part. It is not established when ``start`` is installed code or is
         outside every first-party root, or in the other cases that the module describes,
         such as an import that resolves to a file outside the first-party roots that is
-        not installed code; the reason names the file. A
-        first-party file that cannot be parsed is listed with its bytes hash, and the
-        analysis follows no imports from it.
+        not installed code, or a construct of :data:`CONSTRUCTS` in a file under the
+        repository root; the reason names the file.
     """
     start_path = os.path.abspath(start)
     given_root = None if repository_root is None else os.path.abspath(repository_root)
@@ -290,12 +295,35 @@ class CodeIdentityNode:
         """Return a hash of the code part and target, or a new string if not established."""
         # A failed analysis makes the step run, rather than failing the build.
         try:
-            part = code_part(
-                self.start, self.repository_root, list(sys.path), module=self.module
-            )
+            part = self._code_part()
         except Exception:
             return _not_established()
         return _state(part, self.target) if part.established else _not_established()
+
+    def _code_part(self) -> CodePart:
+        """Return the code part of the node's starting file on the build's search path."""
+        path = list(sys.path)
+        return code_part(self.start, self.repository_root, path, module=self.module)
+
+    def explain(self) -> tuple[str, ...]:
+        """Return why the step runs on every build.
+
+        Returns
+        -------
+            The reason the code part is not established, as one string, or an empty
+            tuple when it is established. For a construct of :data:`CONSTRUCTS` the
+            reason reads ``"<file>:<line>: <phrase>"``, with the file relative to the
+            repository root. Never raises: an analysis that fails gives one reason that
+            says so.
+        """
+        try:
+            part = self._code_part()
+        except Exception as error:
+            return (
+                f"The code of {self.start} could not be analysed "
+                f"({type(error).__name__}: {error}).",
+            )
+        return () if part.reason is None else (part.reason,)
 
     def load(self, is_product: bool = False) -> "CodeIdentityNode":
         """Return the node itself; a step's function does not receive it."""
@@ -312,9 +340,27 @@ class CodeIdentityNode:
         raise NotImplementedError("A CodeIdentityNode is a dependency and cannot be saved.")
 
 
+_Kind = Literal["process", "dynamic", "sys_path", "read", "parse", "simulation"]
+
+CONSTRUCTS: Mapping[_Kind, str] = {
+    "process": "starts a process",
+    "dynamic": "runs code that is not written in the file (exec, eval, or an import by a computed name)",
+    "sys_path": "changes sys.path",
+    "read": "reads a file at import whose path is not computed from the file's own location",
+    "parse": "cannot be parsed by this interpreter",
+    "simulation": "imports a simulation builder",
+}
+"""The constructs that the analysis cannot follow, each with the phrase its reason uses.
+
+A file under the repository root that holds one makes the code part not established, so
+the step runs on every build. The guide gives the rule of each kind (see
+:ref:`the constructs <constructs>`).
+"""
+
 _INSTALLED_NAMES = frozenset({"site-packages", "dist-packages"})
 """Names of the directories that hold installed code."""
 
+# Only this prefix marks a file outside the repository root; _visit relies on it.
 _EDITABLE = "<editable>/"
 """The prefix of the name of a file in an editable install's source outside the repository."""
 
@@ -357,6 +403,28 @@ _SAME_PATH_CALLS = frozenset(
 
 _IMPORT_CALLS = frozenset({"__import__", "importlib.import_module"})
 
+_PROCESS_CALLS = (
+    "subprocess.",
+    "os.system",
+    "os.popen",
+    "os.exec",
+    "os.spawn",
+    "os.posix_spawn",
+)
+"""The prefixes of the dotted names of the calls that start a process."""
+
+_DYNAMIC_CALLS = frozenset({"exec", "eval", "builtins.exec", "builtins.eval"})
+
+_PATH_CHANGES = frozenset(
+    {"append", "insert", "extend", "remove", "pop", "clear", "sort", "reverse"}
+)
+"""The list methods that change ``sys.path``."""
+
+_BUILDERS = frozenset(
+    {"Simulation", "InteractiveContext", "SimulationContext", "run_simulation"}
+)
+"""The names of the simulation builders that a ``vivarium*`` module exports."""
+
 _MAX_DEPTH = 32
 """The deepest path expression that is computed."""
 
@@ -389,9 +457,21 @@ class _Read:
 
 
 @dataclass(frozen=True)
+class _Construct:
+    """A construct of ``CONSTRUCTS`` in a file, with its line and block."""
+
+    line: int
+    kind: _Kind
+    main_only: bool
+    paths: tuple[ast.expr, ...] = ()
+    """A read's possible paths; it counts unless one is computed from ``__file__``."""
+
+
+@dataclass(frozen=True)
 class _Scan:
     """What the analysis follows in a file, and how its paths are computed."""
 
+    constructs: tuple[_Construct, ...]
     imports: tuple[_Import, ...]
     reads: tuple[_Read, ...]
     assignments: Mapping[str, ast.expr]
@@ -412,6 +492,8 @@ class _Content:
 
     digest: str
     scan: _Scan | None
+    error_line: int
+    """The line of the syntax error when there is no scan, or 1 if not known; else 1."""
 
 
 @dataclass(frozen=True)
@@ -538,6 +620,7 @@ class _Walk:
         self.python: dict[str, str] = {}
         self.data: dict[str, str] = {}
         self.listed: list[tuple[str, str]] = []
+        self.constructs: list[tuple[str, int, str]] = []
         self.reason: str | None = None
 
     def run(self, start: str, module: str | None) -> CodePart:
@@ -560,6 +643,8 @@ class _Walk:
             self._add_all(named[0].loaded(), start)
         while self.queue and self.reason is None:
             self._visit(*self.queue.pop())
+        if self.reason is None and self.constructs:
+            self.reason = "{}:{}: {}".format(*min(self.constructs))
         if self.reason is not None:
             return CodePart({}, self.reason)
         files = {**self.data, **self.python}
@@ -699,14 +784,26 @@ class _Walk:
         self.python[name] = content.digest
         self.listed.append((file, sha))
         scan = content.scan
+        in_repository = not name.startswith(_EDITABLE)
         if scan is None:
+            if in_repository:
+                phrase = "{} (Python {}.{})".format(CONSTRUCTS["parse"], *sys.version_info)
+                self.constructs.append((name, content.error_line, phrase))
             return
+        evaluator = _PathEvaluator(file if scan.file_known else None, scan.assignments)
+        for construct in scan.constructs if in_repository else ():
+            if not is_start and construct.main_only:
+                continue
+            # A read counts unless a candidate is built from __file__; _add_data, which
+            # lists the file, only ignores the other paths.
+            values = [evaluator.value(path) for path in construct.paths]
+            if not any(value is not None and value.from_file for value in values):
+                self.constructs.append((name, construct.line, CONSTRUCTS[construct.kind]))
         for statement in scan.imports:
             if is_start or not statement.main_only:
                 self._follow(statement, file, package)
                 if self.reason is not None:
                     return
-        evaluator = _PathEvaluator(file if scan.file_known else None, scan.assignments)
         for read in scan.reads:
             if not is_start and read.main_only:
                 continue
@@ -1086,13 +1183,17 @@ def _scan(tree: ast.Module) -> _Scan:
     calls: list[ast.Call] = []
     resources_names: set[str] = set()
     declare_names: set[str] = set()
+    constructs: list[_Construct] = []
+    # One mapping for the file: scope is ignored on purpose, so a shadowed name still counts.
+    aliases: dict[str, str] = {}
+    pending: list[tuple[ast.expr, bool]] = []
     written: set[int] = set()
     # A stack, not recursion, so that deeply nested code does not exceed the recursion limit.
     stack: list[_Frame] = [(tree, False, False, ())]
     while stack:
         node, deferred, main_only, guards = stack.pop()
-        if id(node) in written:
-            continue
+        # A written path is scanned as deferred code is: for constructs, not for reads.
+        deferred = deferred or id(node) in written
         children: list[_Frame]
         if isinstance(node, ast.If) and _is_type_checking(node.test):
             children = [(child, deferred, main_only, guards) for child in node.orelse]
@@ -1100,6 +1201,15 @@ def _scan(tree: ast.Module) -> _Scan:
             children = [(child, deferred, True, guards) for child in node.body]
             children += [(child, deferred, main_only, guards) for child in node.orelse]
         else:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                aliases.update(_import_aliases(node))
+                if _imports_builder(node):
+                    constructs.append(_Construct(node.lineno, "simulation", main_only))
+            elif isinstance(node, ast.Call) or (
+                isinstance(node, (ast.Attribute, ast.Subscript))
+                and isinstance(node.ctx, (ast.Store, ast.Del))
+            ):
+                pending.append((node, main_only))
             if isinstance(node, ast.Import):
                 imports += [_Import(alias.name, (), 0, main_only) for alias in node.names]
                 pkgutil_names.update(_aliases(node, "pkgutil"))
@@ -1112,12 +1222,15 @@ def _scan(tree: ast.Module) -> _Scan:
                 if node.module == "pkg_resources" and not node.level:
                     declare_names.update(_aliases(node, "declare_namespace"))
             elif isinstance(node, ast.Call) and not deferred:
-                paths, targets, receiver = _call_paths(node)
+                paths, targets, receiver, opened = _call_paths(node)
                 if receiver is not None:
                     guards = (*guards, receiver)
                 reads += [_Read(path, main_only, guards) for path in paths]
                 written.update(id(target) for target in targets)
                 calls.append(node)
+                if opened is not None:
+                    read = _Construct(node.lineno, "read", main_only, tuple(opened))
+                    constructs.append(read)
             elif isinstance(node, (ast.Assign, ast.AnnAssign)) and not deferred:
                 if node.value is not None and "__path__" in _target_names(node):
                     path_values.append(node.value)
@@ -1127,6 +1240,15 @@ def _scan(tree: ast.Module) -> _Scan:
                 for child in ast.iter_child_nodes(node)
             ]
         stack.extend(reversed(children))
+    # Classified after the pass, since an import can follow the code that uses its name.
+    for expression, main_only in pending:
+        name = _imported(expression, aliases)
+        kind = _construct_kind(expression, aliases)
+        # An import by call whose name is not a literal absolute name ("") is dynamic.
+        if name == "" or kind is not None:
+            constructs.append(_Construct(expression.lineno, kind or "dynamic", main_only))
+        elif name:
+            imports.append(_Import(name, (), 0, main_only))
     extends = any(
         _is_extend_path(value, pkgutil_names, extend_names) for value in path_values
     )
@@ -1136,6 +1258,7 @@ def _scan(tree: ast.Module) -> _Scan:
     bindings = _module_bindings(tree)
     assignments = _assignments(tree, bindings)
     return _Scan(
+        tuple(constructs),
         tuple(imports),
         tuple(reads),
         assignments,
@@ -1143,6 +1266,70 @@ def _scan(tree: ast.Module) -> _Scan:
         extends or declares,
         _strings(assignments.get("__all__")) if bindings["__all__"] else (),
     )
+
+
+def _import_aliases(node: ast.Import | ast.ImportFrom) -> dict[str, str]:
+    """Return the dotted name that each name bound by an absolute import stands for."""
+    bound: dict[str, str] = {}
+    for alias in node.names:
+        if isinstance(node, ast.Import):
+            top = alias.name.split(".")[0]
+            bound[alias.asname or top] = alias.name if alias.asname else top
+        elif node.module and not node.level:
+            bound[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return bound
+
+
+def _spellings(expression: ast.expr, aliases: Mapping[str, str]) -> set[str]:
+    """Return an expression's dotted name, as written and with its import alias replaced."""
+    name = _dotted(expression)
+    if name is None:
+        return set()
+    head, dot, rest = name.partition(".")
+    return {name, aliases.get(head, head) + dot + rest}
+
+
+def _imports_builder(node: ast.Import | ast.ImportFrom) -> bool:
+    """Return whether an import statement imports a simulation builder."""
+    names = [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom):
+        module = node.module or ""
+        if node.level or not module.startswith("vivarium"):
+            return False
+        if not _BUILDERS.isdisjoint(names):
+            return True
+        names = [module, *(f"{module}.{name}" for name in names)]
+    return any(f"{name}.".startswith("vivarium.interactive.") for name in names)
+
+
+def _imported(expression: ast.expr, aliases: Mapping[str, str]) -> str | None:
+    """Return an import by call's literal absolute name, "" for another name, else None."""
+    if not isinstance(expression, ast.Call):
+        return None
+    if _spellings(expression.func, aliases).isdisjoint(_IMPORT_CALLS):
+        return None
+    first = next(iter(_leading(expression, "name")), None)
+    if not isinstance(first, ast.Constant) or not isinstance(first.value, str):
+        return ""
+    return "" if first.value.startswith(".") else first.value
+
+
+def _construct_kind(expression: ast.expr, aliases: Mapping[str, str]) -> _Kind | None:
+    """Return the kind of construct that a call or an assignment target is, or None."""
+    if isinstance(expression, ast.Subscript):
+        expression = expression.value
+    if not isinstance(expression, ast.Call):
+        return "sys_path" if "sys.path" in _spellings(expression, aliases) else None
+    function = expression.func
+    names = _spellings(function, aliases)
+    if any(name.startswith(_PROCESS_CALLS) for name in names):
+        return "process"
+    if not names.isdisjoint(_DYNAMIC_CALLS):
+        return "dynamic"
+    if isinstance(function, ast.Attribute) and function.attr in _PATH_CHANGES:
+        if "sys.path" in _spellings(function.value, aliases):
+            return "sys_path"
+    return None
 
 
 def _strings(value: ast.expr | None) -> tuple[str, ...] | None:
@@ -1185,24 +1372,45 @@ def _is_main_guard(test: ast.expr) -> bool:
     return names == ["__name__"] and constants == ["__main__"]
 
 
-def _call_paths(call: ast.Call) -> tuple[list[ast.expr], list[ast.expr], ast.expr | None]:
-    """Return a call's read paths, written paths, and a writing ``.open()``'s receiver."""
+def _call_paths(
+    call: ast.Call,
+) -> tuple[list[ast.expr], list[ast.expr], ast.expr | None, list[ast.expr] | None]:
+    """Return a call's read paths, written paths, write receiver and opened paths.
+
+    The write receiver is that of an ``.open()`` method whose mode writes. The opened
+    paths are the expressions one of which names the file that a call reads, or None for
+    a call that is not such a read.
+    """
     function = call.func
     if isinstance(function, ast.Attribute) and function.attr in _PATH_WRITES:
-        return _arguments(call), [function.value], None
+        return _arguments(call), [function.value], None, None
     opener = _dotted(function) in _OPEN_FUNCTIONS
     if opener and _writes(_mode(call, 1)):
         written = _arguments(call)
         if isinstance(function, ast.Attribute):
             written.append(function.value)
-        return [], written, None
+        return [], written, None, None
     paths = _arguments(call)
     receiver = None
+    opened = _leading(call, "file") if opener else None
     if isinstance(function, ast.Attribute) and function.attr in _PATH_READS:
         paths.append(function.value)
         if function.attr == "open" and not opener and _writes(_mode(call, 0)):
             receiver = function.value
-    return paths, [], receiver
+        elif not opener:
+            opened = [function.value]
+            if function.attr == "open":
+                # The other candidates of an .open() method; the guide gives the rule.
+                opened += call.args[:1]
+                if isinstance(function.value, ast.Call):
+                    opened += _arguments(function.value)
+    return paths, [], receiver, opened
+
+
+def _leading(call: ast.Call, keyword: str) -> list[ast.expr]:
+    """Return a call's first positional argument or, with none, its ``keyword`` argument."""
+    named = [argument.value for argument in call.keywords if argument.arg == keyword]
+    return [*call.args, *named][:1]
 
 
 def _arguments(call: ast.Call) -> list[ast.expr]:
@@ -1335,18 +1543,9 @@ def _calls(
     if not isinstance(function, ast.Attribute) or function.attr != name:
         return False
     owner = function.value
-    return (isinstance(owner, ast.Name) and owner.id in modules) or _imports(owner, module)
-
-
-def _imports(expression: ast.expr, module: str) -> bool:
-    """Return whether an expression is ``__import__(<module>)`` or its importlib form."""
-    if not isinstance(expression, ast.Call) or _dotted(expression.func) not in _IMPORT_CALLS:
-        return False
-    return (
-        len(expression.args) == 1
-        and isinstance(expression.args[0], ast.Constant)
-        and expression.args[0].value == module
-    )
+    if isinstance(owner, ast.Name) and owner.id in modules:
+        return True
+    return _imported(owner, {}) == module
 
 
 def _is_name(expression: ast.expr | None, name: str) -> bool:
@@ -1615,7 +1814,8 @@ def _python_content(path: str, sha: str, data: bytes | None) -> _Content:
         code = python_code_hash(data)
         tree = parse_source(data) if code.parsed else None
         scan = _scan(tree) if isinstance(tree, ast.Module) else None
-        content = _Content(code.digest, scan)
+        line = syntax_error_line(data) if scan is None else 1
+        content = _Content(code.digest, scan, line)
         _contents[key] = content
     return content
 

@@ -262,6 +262,22 @@ def _parsed(source: str | bytes) -> ast.AST | None:
         return None
 
 
+def syntax_error_line(source: str | bytes) -> int:
+    """Return the line of the syntax error in source that :func:`parse_source` rejects.
+
+    Returns
+    -------
+        The line, or 1 when the source parses or is rejected for a reason without a line.
+    """
+    try:
+        _parse(source)
+    except SyntaxError as error:
+        return error.lineno or 1
+    except _PARSE_ERRORS:
+        pass
+    return 1
+
+
 def _parse(source: str | bytes) -> ast.AST:
     """Return the source's syntax tree, whatever the warning filters."""
     # Only a syntax tree is built, so a top-level await is accepted.

@@ -22,7 +22,12 @@ import pytest
 
 from vivarium.dagger.backend import code_identity as code_identity_module
 from vivarium.dagger.backend.code_hash import python_file_hash
-from vivarium.dagger.backend.code_identity import CodeIdentityNode, CodePart, code_part
+from vivarium.dagger.backend.code_identity import (
+    CONSTRUCTS,
+    CodeIdentityNode,
+    CodePart,
+    code_part,
+)
 
 _STDLIB = sysconfig.get_paths()["stdlib"]
 """The running interpreter's standard library directory."""
@@ -1606,10 +1611,10 @@ def test_an_import_that_resolves_to_nothing_keeps_the_code_part_established(
     assert set(part.files) == {"main.py", "alpha.py"}
 
 
-def test_a_first_party_file_that_cannot_be_parsed_is_listed_by_its_bytes(
+def test_a_repository_file_that_cannot_be_parsed_makes_the_code_part_not_established(
     tmp_path: Path,
 ) -> None:
-    """A first-party module with a syntax error is listed with a digest that starts with "bytes:", and the analysis follows no imports from it."""
+    """A module under the repository root with a syntax error makes the code part not established, with a reason that names the file and holds the 'parse' phrase of CONSTRUCTS, and code_part does not raise."""
     repo = _write(
         tmp_path / "repo",
         {
@@ -1621,10 +1626,9 @@ def test_a_first_party_file_that_cannot_be_parsed_is_listed_by_its_bytes(
 
     part = _part(repo)
 
-    assert part.established, part.reason
-    assert set(part.files) == {"main.py", "broken.py"}
-    assert part.files["broken.py"].startswith("bytes:")
-    assert part.files["broken.py"] == _bytes_digest(repo / "broken.py")
+    _assert_not_established(part, "broken.py")
+    assert part.reason is not None
+    assert CONSTRUCTS["parse"] in part.reason, part.reason
 
 
 # code_part: names and digests
@@ -1804,7 +1808,7 @@ from the previous name ``a{p}``."""
 def test_a_long_chain_of_repeated_path_names_is_analysed_quickly(
     tmp_path: Path, chain: str
 ) -> None:
-    """A module whose top level binds a0 = Path(__file__).parent and then each name from the previous one used two or three times (a1 = a0 / a0 through a30 = a29 / a29, or a1 = a0.joinpath(a0, a0) through a20 = a19.joinpath(a19, a19)), then opens the last name, gives a code part within 5 s, established and with no data file, since the last name is the module's directory."""
+    """A module whose top level binds a0 = Path(__file__).parent and then each name from the previous one used two or three times (a1 = a0 / a0 through a30 = a29 / a29, or a1 = a0.joinpath(a0, a0) through a20 = a19.joinpath(a19, a19)), then opens the last name, gives a code part within 5 s, not established with the 'read' phrase of CONSTRUCTS for that module, since the analysis gives up computing a path that deep."""
     length, template = _PATH_CHAINS[chain]
     bindings = "".join(template.format(i=i, p=i - 1) for i in range(1, length + 1))
     repo = _write(
@@ -1820,8 +1824,9 @@ def test_a_long_chain_of_repeated_path_names_is_analysed_quickly(
 
     part = _within(5, lambda: _part(repo))
 
-    assert part.established, part.reason
-    assert set(part.files) == {"main.py", "alpha.py"}
+    _assert_not_established(part, "alpha.py")
+    assert part.reason is not None
+    assert CONSTRUCTS["read"] in part.reason, part.reason
 
 
 def test_code_identity_uses_no_private_name_of_code_hash() -> None:

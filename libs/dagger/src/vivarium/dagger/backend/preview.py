@@ -8,13 +8,13 @@ pytask's printed table.
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 import pytask
 
-from vivarium.dagger.backend.build import build, failure_message
+from vivarium.dagger.backend.build import CODE_ID_KEY, build, failure_message
 from vivarium.dagger.backend.task import Task
 
 
@@ -25,7 +25,8 @@ class Reason:
     ``str(reason)`` is a short phrase. The phrases are ``"<node> changed"``, ``"<node> is
     missing"``, ``"<node> has no recorded state"`` (``not_in_db``), ``"first run"``,
     ``"forced"``, and ``"<node> would run first"`` (``cascade``). Any other kind reads
-    ``"<node>: <kind>"``.
+    ``"<node>: <kind>"``. When ``detail`` is not empty, the phrase ends with
+    ``" (<detail>; <detail>)"``.
     """
 
     node: str
@@ -36,6 +37,9 @@ class Reason:
     kind: str
     """pytask's reason, one of ``changed``, ``missing``, ``not_in_db``, ``first_run``,
     ``forced``, or ``cascade``."""
+    detail: tuple[str, ...] = ()
+    """What the step's code identity returns from its ``explain`` method, when ``node`` is
+    that identity: why the step runs on every build."""
 
     def __str__(self) -> str:
         """Return the reason as a short phrase."""
@@ -47,7 +51,8 @@ class Reason:
             "forced": "forced",
             "cascade": f"{self.node} would run first",
         }
-        return phrases.get(self.kind, f"{self.node}: {self.kind}")
+        phrase = phrases.get(self.kind, f"{self.node}: {self.kind}")
+        return f"{phrase} ({'; '.join(self.detail)})" if self.detail else phrase
 
 
 @dataclass
@@ -134,13 +139,26 @@ def _step_preview(report: pytask.ExecutionReport) -> StepPreview:
     return StepPreview(
         name=report.task.name,
         outcome=report.outcome,
-        reasons=_reasons(report.task.attributes.get("explanation")),
+        reasons=_reasons(
+            report.task.attributes.get("explanation"),
+            report.task.depends_on.get(CODE_ID_KEY),
+        ),
     )
 
 
-def _reasons(explanation: Any) -> list[Reason]:
-    """Read the structured reasons off a pytask explanation object."""
-    return [
+def _reasons(explanation: Any, code_id: Any) -> list[Reason]:
+    """Read the reasons off a pytask explanation, with the code identity's own detail."""
+    reasons = [
         Reason(node=reason.node_name, kind=reason.reason)
         for reason in getattr(explanation, "reasons", ())
+    ]
+    name = getattr(code_id, "name", None)
+    # CodeIdentityNode has explain; other identities need not.
+    explain = getattr(code_id, "explain", None)
+    if explain is None or all(reason.node != name for reason in reasons):
+        return reasons
+    detail = tuple(explain())
+    return [
+        replace(reason, detail=detail) if reason.node == name else reason
+        for reason in reasons
     ]

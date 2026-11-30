@@ -19,11 +19,12 @@ The step's code identity is a
 :class:`~vivarium.dagger.backend.code_identity.CodeIdentityNode` that starts at the file
 of the target's module and names the target, so the step runs again when a first-party
 file that it imports changes or when it calls another function, and a build in which
-neither happened can skip it. A target that is not a plain function at a module's top
-level, such as a lambda, a closure, a bound method, a callable object or a function that
-a decorator wraps outside the function's own module, gets an always-stale identity, so its
-step runs on every build, as does a target whose module has no source file, such as a
-function defined in an interactive session.
+neither happened can skip it, unless its code holds a construct that cannot be followed
+(see :data:`~vivarium.dagger.backend.code_identity.CONSTRUCTS`). A target that is not a
+plain function at a module's top level, such as a lambda, a closure, a bound method, a
+callable object or a function that a decorator wraps outside the function's own module,
+gets an always-stale identity, so its step runs on every build, as does a target whose
+module has no source file, such as a function defined in an interactive session.
 """
 
 import inspect
