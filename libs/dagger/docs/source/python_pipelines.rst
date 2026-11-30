@@ -408,9 +408,18 @@ workflow that takes long to submit stops correspondingly later, and the margin m
 leave room for that. If the ``dagger`` process gets SIGTERM or SIGHUP while the workflow
 runs, it stops waiting in the same way, prints ``Interrupted.`` with the Jobmon workflow
 id, and says to run the same command again to run the pipeline again. It exits with
-status 130. A signal that the process already ignores, as SIGHUP is under ``nohup``,
-stays ignored. In a Jupyter or IPython kernel, a signal does not stop the wait, and only
-the margin before the allocation ends does. If the connection of an interactive
+status 130. Until ``dagger`` has recorded the steps and written the run's state file, it
+ignores every other SIGTERM and SIGHUP. So a signal that comes again does not stop the
+recording, and a signal that first arrives while ``dagger`` records a workflow that
+finished, or that Jobmon stopped at its time limit, has no effect: ``dagger`` prints
+nothing about it and exits with the status it would have had without it. To stop
+``dagger`` while it records, press Ctrl-C or send SIGINT, or send SIGKILL. After the
+state file is written, a signal ends the process as usual. When there was little to
+record, a second signal can thus still end ``dagger`` before it prints ``Interrupted.``,
+with the signal's exit status and not 130; nothing that was recorded is lost then. A
+signal that the process already ignores, as SIGHUP is under ``nohup``, stays ignored. In
+a Jupyter or IPython kernel, a signal does not stop the wait, and only the margin before
+the allocation ends does. If the connection of an interactive
 ``srun --pty`` session drops, Slurm kills ``dagger`` at once and nothing is recorded, so
 run a long build in a batch job, or start ``srun`` inside ``tmux`` or ``screen`` on the
 login node. The workflow is not cancelled, so its jobs that already started can still be

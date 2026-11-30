@@ -34,6 +34,7 @@ from tests.bridge.helpers import (
     B,
     C,
     D,
+    at_recording,
     bound_names,
     build_root,
     chain_build,
@@ -52,11 +53,12 @@ from tests.bridge.helpers import (
 )
 from vivarium.dagger.backend.build import build, outcomes
 from vivarium.dagger.backend.task import Task
-from vivarium.dagger.bridge._jobmon_adapter import JobmonRun, PlanEntry
+from vivarium.dagger.bridge import execute
+from vivarium.dagger.bridge._jobmon_adapter import JobmonBindError, JobmonRun, PlanEntry
 from vivarium.dagger.bridge.execute import (
     INTERRUPTED_EXIT_CODE,
     BridgeInterrupted,
-    _sigterm_raises,
+    _signals_held,
 )
 from vivarium.dagger.bridge.plugin import DEFAULT_SETTLE_MARGIN
 from vivarium.dagger.bridge.state import (
@@ -114,40 +116,32 @@ ends, for rounding and the time between arming it and reading it."""
 _Handler = Callable[[int, FrameType | None], Any]
 """A signal handler that Python calls."""
 
+_ENDING_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+"""The signals that the bridge keeps from ending the process until it has written the
+run's final state."""
+
+_BIND_MESSAGE = "ValueError: A queue name must be provided, on purpose."
+"""Message of the JobmonBindError that :class:`_RefusingBind` raises."""
+
 _TERM_WHILE_RECORDING = """
+import json
 import os
 import signal
 import sys
 from pathlib import Path
 
-from pytask import hookimpl
-
 from tests.bridge import step_targets
-from tests.bridge.helpers import registry, stable
-from vivarium.dagger.backend.build import build
-from vivarium.dagger.bridge import plugin
+from tests.bridge.helpers import at_recording, registry, stable
+from vivarium.dagger.backend.build import build, outcomes
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.harness import FakeJobmon
 
 
-class TermWhileRecording:
-    # The hook is firstresult and pytask's live display answers it first with True.
-    @hookimpl(tryfirst=True)
-    def pytask_execute_task_log_start(self, session, task):
-        if not session.config["dry_run"] and task.name == "second.parquet":
-            os.kill(os.getpid(), signal.SIGTERM)
+def send_at_second(name):
+    if name == "second.parquet":
+        os.kill(os.getpid(), signal.SIGTERM)
 
 
-bridge_post_parse = plugin.pytask_post_parse
-
-
-@hookimpl(trylast=True)
-def pytask_post_parse(config):
-    bridge_post_parse(config)
-    config["pm"].register(TermWhileRecording())
-
-
-plugin.pytask_post_parse = pytask_post_parse
 tmp_path = Path(sys.argv[1])
 artifacts = registry(tmp_path)
 tasks = stable(
@@ -156,8 +150,11 @@ tasks = stable(
         for name in ("first.parquet", "second.parquet")
     ]
 )
-with FakeJobmon():
-    build(tasks, tmp_path / "state", jobmon=True)
+with FakeJobmon(), at_recording(send_at_second):
+    session = build(tasks, tmp_path / "state", jobmon=True)
+named = {name: outcome.name for name, outcome in outcomes(session).items()}
+print("outcomes", json.dumps(named), flush=True)
+print("exit", int(session.exit_code), flush=True)
 print("survived", flush=True)
 """
 """A child build of two independent steps that sends itself SIGTERM while the bridge
@@ -337,17 +334,23 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tests.bridge.helpers import WORKFLOW_ID, chain_and_independent, registry
+from tests.bridge.helpers import WORKFLOW_ID, at_recording, chain_and_independent, registry
 from vivarium.dagger.backend.build import build, outcomes
 from vivarium.dagger.harness import FakeJobmon
 
 tmp_path = Path(sys.argv[1])
 end = int(time.time()) + int(sys.argv[2])
 margin = int(sys.argv[3])
+while_recording = [signal.Signals[name] for name in sys.argv[4:]]
 
 
 def earlier(signum, frame):
     pass
+
+
+def send_signals(name):
+    for signum in while_recording:
+        os.kill(os.getpid(), signum)
 
 
 @dataclass
@@ -364,7 +367,7 @@ os.environ["SLURM_JOB_ID"] = "4321"
 os.environ["SLURM_JOB_END_TIME"] = str(end)
 signal.signal(signal.SIGALRM, earlier)
 print("end", end, flush=True)
-with DoesNotReturn(workflow_id=WORKFLOW_ID):
+with DoesNotReturn(workflow_id=WORKFLOW_ID), at_recording(send_signals):
     session = build(
         chain_and_independent(registry(tmp_path)),
         tmp_path / "state",
@@ -380,7 +383,9 @@ print("sigalrm_kept", signal.getsignal(signal.SIGALRM) is earlier, flush=True)
 """A child build of a -> b -> c plus d in a Slurm allocation that ends as many seconds
 from its start as its second argument says, with its third argument as
 ``jobmon_settle_margin``, under an earlier Python handler for SIGALRM. Its run handles a
-and d and then does not return until five seconds after the allocation ends."""
+and d and then does not return until five seconds after the allocation ends. It sends its
+own process each signal that a further argument names, such as ``SIGTERM``, when the bridge
+starts to record each step."""
 
 _SIGNAL_WHILE_IGNORED = """
 import json
@@ -421,6 +426,76 @@ print("survived", flush=True)
 """A child build of a -> b -> c plus d with SIG_IGN for the signal that its second argument
 names, as under ``nohup`` for SIGHUP, whose run sends that signal to its own process before
 it runs the whole plan."""
+
+_TWO_SIGTERMS_WHILE_THE_RUN_WAITS = """
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from tests.bridge.helpers import (
+    WORKFLOW_ID,
+    at_recording,
+    chain_and_independent,
+    registry,
+    report_counts,
+)
+from vivarium.dagger.backend.build import build, outcomes
+from vivarium.dagger.harness import FakeJobmon
+
+GAP = float(sys.argv[2])
+LIMIT = 120
+waiting = threading.Event()
+both_sent = threading.Event()
+
+
+def send_twice():
+    waiting.wait(LIMIT)
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep(GAP)
+    os.kill(os.getpid(), signal.SIGTERM)
+    both_sent.set()
+
+
+def hold_until_both_sent(name):
+    # The second SIGTERM then never arrives after the bridge has written the final state.
+    both_sent.wait(LIMIT)
+
+
+@dataclass
+class WaitsAfterTwo(FakeJobmon):
+    def run(self, jobmon_run, *, seconds_until_timeout=None):
+        for entry in jobmon_run.plan[:2]:
+            subprocess.run(["/bin/sh", "-c", entry.command], check=False)
+        waiting.set()
+        # Bounded, so that a build that no signal interrupts still ends.
+        deadline = time.monotonic() + LIMIT
+        while time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise RuntimeError("No SIGTERM interrupted the run.")
+
+
+tmp_path = Path(sys.argv[1])
+threading.Thread(target=send_twice, daemon=True).start()
+with WaitsAfterTwo(workflow_id=WORKFLOW_ID), at_recording(hold_until_both_sent):
+    session = build(
+        chain_and_independent(registry(tmp_path)), tmp_path / "state", jobmon=True
+    )
+named = {name: outcome.name for name, outcome in outcomes(session).items()}
+print("both_sent", both_sent.is_set(), flush=True)
+print("outcomes", json.dumps(named), flush=True)
+print("reports", json.dumps(report_counts(session)), flush=True)
+print("exit", int(session.exit_code), flush=True)
+print("survived", flush=True)
+"""
+"""A child build of a -> b -> c plus d whose run handles a and d and then waits. While it
+waits, a thread sends the process SIGTERM twice, as many seconds apart as the second
+argument says, and the bridge does not record a step before both are sent."""
 
 
 @pytest.fixture(autouse=True)
@@ -479,6 +554,26 @@ def _signal_handler(signum: signal.Signals, handler: _Handler) -> Iterator[None]
         yield
     finally:
         signal.signal(signum, previous)
+
+
+def _handlers() -> dict[signal.Signals, object]:
+    """Return SIGTERM's and SIGHUP's handlers, as :func:`signal.getsignal` gives them."""
+    return {signum: signal.getsignal(signum) for signum in _ENDING_SIGNALS}
+
+
+@contextmanager
+def _earlier_handlers(
+    handlers: Mapping[signal.Signals, _Handler | signal.Handlers]
+) -> Iterator[None]:
+    """Install ``handlers`` in the block, and restore the ones from before it after."""
+    previous = {
+        signum: signal.signal(signum, handler) for signum, handler in handlers.items()
+    }
+    try:
+        yield
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def _printed(child: subprocess.CompletedProcess[str], key: str) -> str:
@@ -623,6 +718,28 @@ class _WrappedRun(FakeJobmon):
 
 
 @dataclass
+class _RefusingBind(FakeJobmon):
+    """Stand in for Jobmon, keep SIGTERM's and SIGHUP's handlers at bind, and refuse it."""
+
+    handlers: list[dict[signal.Signals, object]] = field(default_factory=list, init=False)
+    """SIGTERM's and SIGHUP's handlers when each bind started, in the order called."""
+
+    def bind(
+        self,
+        plan: Sequence[PlanEntry],
+        *,
+        cluster: str,
+        default_resources: Mapping[str, Any],
+        max_attempts: int,
+        resource_scales: Mapping[str, float] | None,
+        workflow_name: str,
+    ) -> JobmonRun:
+        """Keep the handlers, then refuse the plan as the adapter does with no queue."""
+        self.handlers.append(_handlers())
+        raise JobmonBindError(_BIND_MESSAGE)
+
+
+@dataclass
 class _OutputAtBind(FakeJobmon):
     """Stand in for Jobmon, and keep what the build has printed when it binds."""
 
@@ -720,10 +837,62 @@ def test_bridge_interrupted_is_a_system_exit_with_exit_code_143() -> None:
     assert INTERRUPTED_EXIT_CODE == 143
 
     with pytest.raises(BridgeInterrupted) as info:
-        with _sigterm_raises():
+        with _signals_held() as wait, wait(None, 0):
             _send_sigterm()
 
     assert info.value.code == INTERRUPTED_EXIT_CODE
+
+
+def test_a_signal_before_the_wait_raises_once_when_the_wait_starts() -> None:
+    """A SIGTERM and a SIGHUP sent inside _signals_held before its wait is entered raise nothing then; entering the wait raises one BridgeInterrupted before its body runs, and a signal sent after that is ignored."""
+    entered: list[bool] = []
+
+    with _signals_held() as wait:
+        waiting = wait(None, 0)
+        for signum in _ENDING_SIGNALS:
+            _send_signal(signum)
+        with pytest.raises(BridgeInterrupted) as info:
+            with waiting:
+                entered.append(True)
+        _send_sigterm()
+
+    assert info.value.code == INTERRUPTED_EXIT_CODE
+    assert entered == []
+
+
+def test_a_signal_after_the_wait_does_not_interrupt_a_later_wait() -> None:
+    """A SIGTERM sent inside _signals_held after its wait has ended is ignored: it raises nothing then, and nothing when a wait is entered again."""
+    entered: list[bool] = []
+
+    with _signals_held() as wait:
+        with wait(None, 0):
+            pass
+        _send_sigterm()
+        with wait(None, 0):
+            entered.append(True)
+
+    assert entered == [True]
+
+
+def test_a_signal_while_the_alarms_interrupt_unwinds_is_ignored() -> None:
+    """In a wait of _signals_held whose alarm goes off within two seconds, a SIGTERM and a SIGHUP sent while the alarm's BridgeInterrupted propagates raise nothing, and that BridgeInterrupted leaves the wait."""
+    sent: list[signal.Signals] = []
+
+    with _signals_held() as wait:
+        with pytest.raises(BridgeInterrupted):
+            with wait(int(time.time()) + 2, 0):
+                try:
+                    # Bounded, so that a wait without the alarm still ends.
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        time.sleep(0.01)
+                except BridgeInterrupted:
+                    for signum in _ENDING_SIGNALS:
+                        _send_signal(signum)
+                        sent.append(signum)
+                    raise
+
+    assert sent == list(_ENDING_SIGNALS)
 
 
 # SIGTERM during the run
@@ -898,21 +1067,26 @@ def test_a_second_sigterm_while_the_first_unwinds_is_ignored(tmp_path: Path) -> 
     assert only_state(build_root(tmp_path)).status == "interrupted"
 
 
-def test_sigterm_after_the_run_ends_the_process_and_the_journal_keeps_what_was_recorded(
+def test_sigterm_while_recording_a_finished_run_is_ignored_and_the_build_completes(
     tmp_path: Path,
 ) -> None:
-    """In a child Python process, a bridged build of two independent steps whose recording of the second step sends SIGTERM to the process ends the process with return code -15; the root has no pytask.lock, its pytask.lock.journal holds the first step, and the next build reports the first step SKIP_UNCHANGED (stable code identities)."""
+    """In a child Python process, a bridged build of two independent steps whose recording of the second step sends SIGTERM to the process still returns normally with exit status 0: both steps are recorded as successful, pytask.lock is written, and the state file is 'finished'."""
     root = build_root(tmp_path)
 
     child = _run_child(_TERM_WHILE_RECORDING, tmp_path)
 
-    assert "survived" not in child.stdout.splitlines(), child.stdout
-    assert child.returncode == -signal.SIGTERM, (child.returncode, child.stderr[-4000:])
-    assert not (root / LOCKFILE).exists()
-    assert journal_ids(root) == {"first.parquet"}
-    with FakeJobmon():
+    assert child.returncode == 0, (child.returncode, child.stderr[-4000:])
+    assert "survived" in child.stdout.splitlines(), child.stdout
+    succeeded = dict.fromkeys(_TWO, TaskOutcome.SUCCESS.name)
+    assert json.loads(_printed(child, "outcomes")) == succeeded
+    assert _printed(child, "exit") == str(int(ExitCode.OK))
+    assert set(lockfile_entries(root)) == set(_TWO)
+    assert not (root / JOURNAL).exists()
+    assert only_state(root).status == "finished"
+    with FakeJobmon() as jobmon:
         session = build(_two_independent(tmp_path), root, jobmon=True)
-    assert outcomes(session)["first.parquet"] == TaskOutcome.SKIP_UNCHANGED
+    assert jobmon.plans == []
+    assert outcomes(session) == dict.fromkeys(_TWO, TaskOutcome.SKIP_UNCHANGED)
 
 
 def test_a_handler_installed_over_the_bridges_still_lets_sigterm_reach_it(
@@ -988,15 +1162,15 @@ def test_off_the_main_thread_no_handler_is_installed_and_the_build_settles(
     }
 
 
-def test_sigterm_raises_is_a_no_op_off_the_main_thread() -> None:
-    """Entering and leaving _sigterm_raises in a thread other than the main thread leaves signal.getsignal(SIGTERM) unchanged and raises nothing."""
+def test_signals_held_is_a_no_op_off_the_main_thread() -> None:
+    """Entering and leaving _signals_held and its wait in a thread other than the main thread leaves signal.getsignal(SIGTERM) unchanged and raises nothing."""
     calls: list[int] = []
     sentinel = _recording_handler(calls)
     seen: list[object] = []
 
     def enter_and_leave() -> None:
         """Note SIGTERM's handler inside the block."""
-        with _sigterm_raises():
+        with _signals_held() as wait, wait(None, 0):
             seen.append(signal.getsignal(signal.SIGTERM))
 
     with _sigterm_handler(sentinel):
@@ -1421,3 +1595,210 @@ def test_a_signal_ignored_before_the_build_stays_ignored_and_does_not_interrupt_
         assert _printed(child, "exit") == str(int(ExitCode.OK)), name
         assert _printed(child, "ignored_after") == "True", name
         assert only_state(build_root(directory)).status == "finished", name
+
+
+# A second signal while the bridge records and settles (MIC-7800 follow-up)
+
+
+@pytest.mark.parametrize("gap", [0.0, 0.01, 0.2])
+def test_two_sigterms_close_together_still_record_and_settle(
+    tmp_path: Path, gap: float
+) -> None:
+    """In a child Python process under a fake Jobmon whose run waits, two SIGTERMs sent to the process ``gap`` seconds apart do not end it: the build settles once, the steps whose results exist are recorded, pytask.lock is written, the state file is 'interrupted', and the process exits as for one SIGTERM."""
+    root = build_root(tmp_path)
+
+    child = _run_child(_TWO_SIGTERMS_WHILE_THE_RUN_WAITS, tmp_path, str(gap))
+
+    assert child.returncode == 0, (child.returncode, child.stderr[-4000:])
+    assert "survived" in child.stdout.splitlines(), child.stdout
+    assert _printed(child, "both_sent") == "True"
+    assert json.loads(_printed(child, "outcomes")) == _INTERRUPTED_OUTCOME_NAMES
+    assert json.loads(_printed(child, "reports")) == dict.fromkeys(PLAN_ORDER, 1)
+    assert _printed(child, "exit") == str(int(ExitCode.FAILED))
+    assert set(lockfile_entries(root)) == {A, D}
+    assert not (root / JOURNAL).exists()
+    state = only_state(root)
+    assert state.status == "interrupted"
+    assert state.workflow_id == WORKFLOW_ID
+    assert state.pending == (B, C)
+
+
+def test_a_signal_while_settling_after_the_backstop_alarm_is_ignored(tmp_path: Path) -> None:
+    """In a child Python process whose fake Jobmon run does not return, with an allocation end a few seconds ahead, a SIGTERM and a SIGHUP sent when the bridge starts to record each step do not end the process: it settles and writes an 'interrupted' state."""
+    root = build_root(tmp_path)
+
+    child = _run_child(
+        _RUN_THAT_DOES_NOT_RETURN,
+        tmp_path,
+        str(_SECONDS_LEFT),
+        str(_SMALL_MARGIN),
+        *(signum.name for signum in _ENDING_SIGNALS),
+    )
+
+    assert child.returncode == 0, (child.returncode, child.stderr[-4000:])
+    output = child.stdout + child.stderr
+    assert squashed("had not returned") in squashed(output), output
+    assert json.loads(_printed(child, "outcomes")) == _INTERRUPTED_OUTCOME_NAMES
+    assert set(lockfile_entries(root)) == {A, D}
+    state = only_state(root)
+    assert state.status == "interrupted"
+    assert state.pending == (B, C)
+
+
+def test_a_signal_while_settling_after_jobmons_timeout_is_ignored(tmp_path: Path) -> None:
+    """When the fake Jobmon's run returns with a timeout error (the run was not interrupted) and a SIGTERM arrives while the hook records and settles, the process is not ended: the steps are recorded or reported, and the state file is 'finished' with the error."""
+    root = build_root(tmp_path)
+    calls: list[int] = []
+    recorded: list[str] = []
+
+    def send_sigterm(name: str) -> None:
+        """Send SIGTERM while the bridge records a step."""
+        recorded.append(name)
+        _send_sigterm()
+
+    with _sigterm_handler(_recording_handler(calls)), at_recording(send_sigterm):
+        session = chain_build(tmp_path, FakeJobmon(error_after=2, workflow_id=WORKFLOW_ID))
+
+    assert {A, D} <= set(recorded)
+    assert calls == []
+    assert outcomes(session) == _INTERRUPTED_OUTCOMES
+    assert report_counts(session) == dict.fromkeys(PLAN_ORDER, 1)
+    assert set(lockfile_entries(root)) == {A, D}
+    state = only_state(root)
+    assert state.status == "finished"
+    assert state.error is not None
+    assert "FakeJobmon stopped the workflow after 2 entries" in state.error, state.error
+    assert session.config[RUN_STATE_KEY] == state
+
+
+def test_the_earlier_sigterm_and_sighup_handlers_are_back_only_after_the_final_state(
+    tmp_path: Path,
+) -> None:
+    """While the hook records and settles (seen from inside the recording of a step), SIGTERM's and SIGHUP's handlers are not the ones from before the build; after the build returns, normally or interrupted, they are the earlier ones again; a signal the process ignored before the build is still ignored afterwards."""
+    calls: list[int] = []
+    sentinel = _recording_handler(calls)
+    sentinels = dict.fromkeys(_ENDING_SIGNALS, sentinel)
+    ignored = dict.fromkeys(_ENDING_SIGNALS, signal.SIG_IGN)
+    seen: dict[str, list[dict[signal.Signals, object]]] = {}
+    after: dict[str, dict[signal.Signals, object]] = {}
+    fakes = {
+        "finished": FakeJobmon(),
+        "interrupted": FakeJobmon(interrupt_after=2),
+        "ignored": FakeJobmon(),
+    }
+
+    for case, jobmon in fakes.items():
+        seen[case] = []
+
+        def keep_handlers(
+            name: str, kept: list[dict[signal.Signals, object]] = seen[case]
+        ) -> None:
+            """Keep the handlers in effect while the bridge records a step."""
+            kept.append(_handlers())
+
+        earlier = ignored if case == "ignored" else sentinels
+        with _earlier_handlers(earlier), at_recording(keep_handlers):
+            chain_build(tmp_path / case, jobmon)
+            after[case] = _handlers()
+
+    for case in ("finished", "interrupted"):
+        assert seen[case], case
+        for during in seen[case]:
+            for signum in _ENDING_SIGNALS:
+                assert during[signum] is not sentinel, (case, signum)
+        assert after[case] == sentinels, case
+        assert only_state(build_root(tmp_path / case)).status == case
+    assert seen["ignored"]
+    assert all(during == ignored for during in seen["ignored"])
+    assert after["ignored"] == ignored
+    assert calls == []
+
+
+@pytest.mark.parametrize("case", ["finished", "interrupted"])
+def test_sigterm_and_sighup_at_the_final_state_write_are_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """With the hook's write_run_state wrapped to send SIGTERM and SIGHUP just before and just after it writes the final state, in a build that finishes and in one that is interrupted, the earlier handlers are not in effect at the write and are not called, and the state file has the final status."""
+    calls: list[int] = []
+    sentinel = _recording_handler(calls)
+    during: list[dict[signal.Signals, object]] = []
+
+    def write_and_signal(state: RunState) -> None:
+        """Write ``state``; around a final state, keep the handlers and send the signals."""
+        if state.status == "running":
+            write_run_state(state)
+            return
+        during.append(_handlers())
+        for signum in _ENDING_SIGNALS:
+            _send_signal(signum)
+        write_run_state(state)
+        for signum in _ENDING_SIGNALS:
+            _send_signal(signum)
+
+    monkeypatch.setattr(execute, "write_run_state", write_and_signal)
+    jobmon = FakeJobmon(interrupt_after=2 if case == "interrupted" else None)
+
+    with _earlier_handlers(dict.fromkeys(_ENDING_SIGNALS, sentinel)):
+        chain_build(tmp_path, jobmon)
+
+    [handlers] = during
+    for signum in _ENDING_SIGNALS:
+        assert handlers[signum] is not sentinel, signum
+    assert calls == []
+    assert only_state(build_root(tmp_path)).status == case
+
+
+@pytest.mark.parametrize("case", ["finished", "interrupted"])
+def test_sigterm_while_recording_behind_a_handler_installed_over_the_bridges_is_ignored(
+    tmp_path: Path, case: str
+) -> None:
+    """With a FakeJobmon subclass whose run installs a SIGTERM handler that calls the previous handler, as Jobmon's logging setup does, a SIGTERM sent when the bridge starts to record each step, after a run that finished or one that SIGTERM interrupted, does not reach the handler from before the build and does not interrupt the recording."""
+    root = build_root(tmp_path)
+    calls: list[int] = []
+    recorded: list[str] = []
+    interrupted = case == "interrupted"
+
+    def send_sigterm(name: str) -> None:
+        """Send SIGTERM while the bridge records a step."""
+        recorded.append(name)
+        _send_sigterm()
+
+    jobmon = _WrappedRun(interrupt_after=2 if interrupted else None, workflow_id=WORKFLOW_ID)
+    with _sigterm_handler(_recording_handler(calls)), at_recording(send_sigterm):
+        session = chain_build(tmp_path, jobmon)
+
+    succeeded = dict.fromkeys(PLAN_ORDER, TaskOutcome.SUCCESS)
+    assert {A, D} <= set(recorded)
+    assert calls == []
+    assert outcomes(session) == (_INTERRUPTED_OUTCOMES if interrupted else succeeded)
+    assert report_counts(session) == dict.fromkeys(PLAN_ORDER, 1)
+    assert set(lockfile_entries(root)) == ({A, D} if interrupted else set(PLAN_ORDER))
+    assert only_state(root).status == case
+
+
+def test_the_earlier_handlers_are_back_when_the_hook_leaves_with_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """When binding fails (the fake Jobmon refuses to bind), the build fails with the bind error and SIGTERM's and SIGHUP's earlier handlers are in effect again."""
+    calls: list[int] = []
+    sentinel = _recording_handler(calls)
+    sentinels = dict.fromkeys(_ENDING_SIGNALS, sentinel)
+    jobmon = _RefusingBind()
+
+    with _earlier_handlers(sentinels):
+        capsys.readouterr()
+        session = chain_build(tmp_path, jobmon)
+        captured = capsys.readouterr()
+        after = _handlers()
+        for signum in _ENDING_SIGNALS:
+            _send_signal(signum)
+
+    output = captured.out + captured.err
+    assert session.exit_code == ExitCode.FAILED
+    assert squashed(_BIND_MESSAGE) in squashed(output), output
+    [during] = jobmon.handlers
+    for signum in _ENDING_SIGNALS:
+        # Without a handler of the bridge's at bind, there would be nothing to restore.
+        assert during[signum] is not sentinel, signum
+    assert after == sentinels
+    assert calls == [int(signum) for signum in _ENDING_SIGNALS]

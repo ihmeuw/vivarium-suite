@@ -60,6 +60,24 @@ stop, and if you confirm, the result is the same.
    started may still be running. Run the same command again to run the pipeline
    again.
 
+From the first SIGTERM or SIGHUP until ``dagger`` has recorded the steps and written the
+run's state file, it ignores every other SIGTERM and SIGHUP. A signal that comes again,
+as Slurm sends SIGTERM twice at a time limit, therefore does not stop the recording.
+After the state file is written, a signal ends the process as usual. If no step or only
+a few steps had finished, the recording takes a few milliseconds, and a second signal
+can then end ``dagger`` before it prints the message above. The process then ends with
+the signal's exit status (143 for SIGTERM in a shell) and not 130, and the state file
+already says that the run was interrupted, so nothing that was recorded is lost.
+
+``dagger`` also ignores SIGTERM and SIGHUP while it records the steps of a workflow that
+was not interrupted, that is, one that finished or that Jobmon stopped at its time
+limit. It prints nothing about the signal, completes the recording, and exits with the
+status it would have had without the signal: 0 if every step succeeded, and 1 if not. A
+plain ``kill <pid>`` thus does nothing in this phase, however often you send it. To stop
+``dagger`` while it records, press Ctrl-C or send SIGINT (``kill -INT <pid>``). A command
+that a script starts in the background can have SIGINT ignored, and then only
+``kill -9 <pid>`` stops it.
+
 If the process is killed outright, it prints nothing and records nothing.
 
 Which of these happens depends on how you started ``dagger``. At the time limit, Slurm

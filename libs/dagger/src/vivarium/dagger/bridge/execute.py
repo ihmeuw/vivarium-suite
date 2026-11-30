@@ -44,7 +44,8 @@ SKIP_PREVIOUS_FAILED, and any other step without a result is reported as FAIL wi
 status. Settlement runs no step's body. SIGTERM while the bridge binds or runs the
 Jobmon workflow becomes :class:`BridgeInterrupted`: the hook then stops waiting for the
 workflow, records the results already written, settles the rest and returns, so pytask
-still writes its lockfile. The hook does not cancel the workflow, so its jobs that are
+still writes its lockfile. A SIGTERM after that is ignored until the hook has written
+the run's final state. The hook does not cancel the workflow, so its jobs that are
 already on compute nodes can still be running. Each run also keeps a state file (see
 :mod:`~vivarium.dagger.bridge.state`) that gives its Jobmon workflow id even when the
 build is killed. To continue a stopped run, build again: the next build plans from the
@@ -70,8 +71,8 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping, MutableMapping, Sequence, Set
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence, Set
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
@@ -203,10 +204,12 @@ class RemoteTaskFailed(Exception):
 
 
 class BridgeInterrupted(SystemExit):
-    """Raised on SIGTERM or SIGHUP while the bridge binds or runs the Jobmon workflow.
+    """Raised on the first SIGTERM or SIGHUP while the bridge binds or runs the workflow.
 
     It is also raised when Jobmon's run has not returned by half of
-    ``jobmon_settle_margin`` before the Slurm allocation ends.
+    ``jobmon_settle_margin`` before the Slurm allocation ends. It is raised at most once
+    in a build: the bridge ignores every later SIGTERM and SIGHUP until it has written the
+    run's final state.
 
     The bridge raises it in the build's main thread. It subclasses :class:`SystemExit`,
     not :class:`Exception`, so that it passes through Jobmon's handlers, which catch
@@ -323,23 +326,28 @@ def pytask_execute_build(session: Session) -> bool:
     ``"running"``, the workflow id, and every submitted step as pending, so a build
     killed from then on leaves the workflow id behind.
 
-    While the hook binds and runs the workflow in the main thread, the first SIGTERM or
-    SIGHUP that the process receives raises :class:`BridgeInterrupted`, and any later
-    one is ignored until the run has stopped. A signal that the process already ignores,
-    as SIGHUP is under ``nohup``, stays ignored and its handling is not changed. In a
-    Slurm allocation whose end time (``SLURM_JOB_END_TIME``) is known, an alarm set for
-    half of ``jobmon_settle_margin`` before the end raises :class:`BridgeInterrupted` in
-    the same way if Jobmon's run has not returned by then, after the hook prints a line
-    saying that Jobmon had not returned and when the allocation ends. The alarm is
-    cleared when the run stops. Afterwards the earlier handlers of SIGTERM, SIGHUP and
-    SIGALRM are in effect again. If Jobmon put its own handler in front of the bridge's
-    meanwhile, which it does for SIGTERM when it sets up its logging and which calls the
-    bridge's handler in turn, the bridge's handler is switched off instead, so that a
-    later signal gets the earlier handling. Off the main thread, the hook changes no
-    signal handling. A :class:`BridgeInterrupted`, or a ``KeyboardInterrupt`` from
-    Jobmon (which Jobmon raises when a user confirms the stop at its prompt), stops the
-    run; the hook catches it and goes on to record and settle the run, so pytask still
-    writes its lockfile.
+    From the moment the hook starts to bind the workflow until it has written the run's
+    final state, in the main thread, SIGTERM and SIGHUP do not end the process. While the
+    hook binds and runs the workflow, the first one that the process receives raises
+    :class:`BridgeInterrupted`. Every other one, whether it arrives while that exception
+    unwinds, while the hook records and settles the steps, or while it writes the final
+    state, is ignored, also when the run was not interrupted. So a signal that is sent
+    twice, as Slurm sends SIGTERM at a time limit, cannot stop the hook from recording. A
+    signal that the process already ignores, as SIGHUP is under ``nohup``, stays ignored
+    and its handling is not changed. In a Slurm allocation whose end time
+    (``SLURM_JOB_END_TIME``) is known, an alarm set for half of ``jobmon_settle_margin``
+    before the end raises :class:`BridgeInterrupted` in the same way if Jobmon's run has
+    not returned by then, after the hook prints a line saying that Jobmon had not returned
+    and when the allocation ends. The alarm is cleared when the run stops, and SIGALRM's
+    earlier handler is in effect again then. The earlier handlers of SIGTERM and SIGHUP
+    are in effect again when the hook has written the final state, or when it leaves with
+    an error. If Jobmon put its own handler in front of the bridge's meanwhile, which it
+    does for SIGTERM when it sets up its logging and which calls the bridge's handler in
+    turn, the bridge's handler is switched off instead, so that a later signal gets the
+    earlier handling. Off the main thread, the hook changes no signal handling. A
+    :class:`BridgeInterrupted`, or a ``KeyboardInterrupt`` from Jobmon (which Jobmon
+    raises when a user confirms the stop at its prompt), stops the run; the hook catches
+    it and goes on to record and settle the run, so pytask still writes its lockfile.
 
     When the run has stopped, the hook records the result of each submitted step whose
     result file is in the run directory, in plan order, and appends its report to
@@ -378,9 +386,7 @@ def pytask_execute_build(session: Session) -> bool:
     call. pytask then marks every step after such a FAIL as skipped, so those steps are
     reported as SKIP_PREVIOUS_FAILED and not as further FAILs. Every submitted step thus
     ends with exactly one report, also when ``max_failures`` or
-    ``stop_after_first_failure`` is set. A SIGTERM that arrives while the hook records or
-    settles gets the earlier handling, by default ending the process, and pytask's lockfile
-    journal then keeps the steps recorded so far.
+    ``stop_after_first_failure`` is set.
 
     Last, the hook writes the run's state file again, with the status ``"interrupted"``
     after an interrupt and ``"finished"`` otherwise, Jobmon's workflow status, the error
@@ -475,21 +481,22 @@ def _execute(session: Session) -> bool:
     workdir = _new_run_directory(root)
     plan = _compile(session, to_submit, payloads, workdir)
     _prepare_products(session, to_submit)
-    jobmon_run, interrupted = _bind_and_run(
-        session, plan, to_submit, workdir, timeout, end=end, margin=margin
-    )
-    leftovers = _record_available(session, to_submit, workdir)
-    cause = _cause(jobmon_run, interrupted=interrupted)
-    _settle(session, leftovers, jobmon_run, cause, workdir=workdir)
-    final = RunState(
-        workdir=workdir,
-        status="interrupted" if interrupted else "finished",
-        workflow_id=None if jobmon_run is None else jobmon_run.workflow_id,
-        workflow_status=None if jobmon_run is None else jobmon_run.status,
-        error=_run_error(jobmon_run),
-        pending=_not_succeeded(session, to_submit),
-    )
-    write_run_state(final)
+    with _signals_held() as waiting:
+        jobmon_run, interrupted = _bind_and_run(
+            session, plan, to_submit, workdir, timeout, waiting=waiting(end, margin)
+        )
+        leftovers = _record_available(session, to_submit, workdir)
+        cause = _cause(jobmon_run, interrupted=interrupted)
+        _settle(session, leftovers, jobmon_run, cause, workdir=workdir)
+        final = RunState(
+            workdir=workdir,
+            status="interrupted" if interrupted else "finished",
+            workflow_id=None if jobmon_run is None else jobmon_run.workflow_id,
+            workflow_status=None if jobmon_run is None else jobmon_run.status,
+            error=_run_error(jobmon_run),
+            pending=_not_succeeded(session, to_submit),
+        )
+        write_run_state(final)
     session.config[RUN_STATE_KEY] = final
     return True
 
@@ -798,13 +805,12 @@ def _bind_and_run(
     workdir: Path,
     timeout: int | None,
     *,
-    end: int | None,
-    margin: int,
+    waiting: AbstractContextManager[None],
 ) -> tuple[JobmonRun | None, bool]:
     """Bind and run ``plan``; return the run and whether the build was interrupted.
 
-    The run is None if the build was interrupted before the workflow was bound. ``end``
-    and ``margin`` set the alarm of :func:`_sigterm_raises`.
+    The run is None if the build was interrupted before the workflow was bound.
+    ``waiting`` is the wait of :func:`_signals_held`, in which a signal interrupts.
     """
     config = session.config
     cluster: str = config["jobmon_cluster"]
@@ -812,7 +818,7 @@ def _bind_and_run(
     bind_error: _jobmon_adapter.JobmonBindError | None = None
     interrupted = False
     try:
-        with _sigterm_raises(end, margin):
+        with waiting:
             try:
                 jobmon_run = _jobmon_adapter.bind(
                     plan,
@@ -837,7 +843,7 @@ def _bind_and_run(
                 _jobmon_adapter.run(jobmon_run, seconds_until_timeout=timeout)
     except (BridgeInterrupted, KeyboardInterrupt):
         interrupted = True
-    # Raised outside the signal block, so that a signal cannot turn it into an interrupt.
+    # Raised outside the wait, so that a signal cannot turn it into an interrupt.
     if bind_error is not None:
         raise _failure(
             f"Jobmon could not bind the workflow on the {cluster!r} cluster. Check "
@@ -1048,68 +1054,92 @@ def _finish(session: Session, task: PTask, report: ExecutionReport) -> None:
 
 
 _INTERRUPTS = (signal.SIGTERM, signal.SIGHUP)
-"""The signals that the bridge turns into ``BridgeInterrupted`` while it binds and runs."""
+"""The signals that the bridge handles from the bind until it has written the final state."""
 
 
 @contextmanager
-def _sigterm_raises(end: int | None = None, margin: int = 0) -> Iterator[None]:
-    """Turn the first SIGTERM, SIGHUP or alarm into ``BridgeInterrupted`` in the main thread.
+def _signals_held() -> Iterator[Callable[[int | None, int], AbstractContextManager[None]]]:
+    """Keep SIGTERM and SIGHUP from ending the process, in the main thread.
 
-    With the allocation's end time ``end``, the alarm goes off ``margin / 2`` seconds
-    before it, unless that time has passed.
+    Yield the context manager of the wait for Jobmon. In it, the first of these signals
+    raises ``BridgeInterrupted``, and one that arrived before the wait raises when the
+    wait starts; every other one is ignored. With the allocation's end time as its first
+    argument, an alarm raises in the same way ``margin / 2`` seconds before the end,
+    unless that time has passed.
     """
     # signal.signal raises ValueError off the main thread.
     if threading.current_thread() is not threading.main_thread():
-        yield
+        yield lambda end, margin: nullcontext()
         return
     current: dict[int, Any] = {signum: signal.getsignal(signum) for signum in _INTERRUPTS}
     # A signal that the process ignores, as SIGHUP under nohup, is meant to stay ignored.
     previous = {
         signum: handling for signum, handling in current.items() if handling != signal.SIG_IGN
     }
-    previous_alarm = signal.getsignal(signal.SIGALRM)
-    delay = None if end is None else end - margin / 2 - time.time()
-    alarm_set = False
     active = True
+    waiting = False
+    waited = False
+    early = False
     raised = False
 
     def handler(signum: int, frame: FrameType | None) -> None:
-        """Raise BridgeInterrupted once, then ignore these signals; when off, pass one on."""
-        nonlocal raised
+        """Raise BridgeInterrupted once, in the wait; else ignore; when off, pass it on."""
+        nonlocal early, raised
         if not active:
             _forward_signal(previous[signum], signum, frame)
+            return
+        if not waiting:
+            # Before the wait, the signal is kept for the wait to raise.
+            early = early or not waited
             return
         if raised:
             return
         raised = True
         raise BridgeInterrupted(INTERRUPTED_EXIT_CODE)
 
-    def alarm(signum: int, frame: FrameType | None) -> None:
-        """Say why the bridge stops waiting and raise BridgeInterrupted, unless one was."""
-        nonlocal raised
-        if not active or raised or end is None:
-            return
-        raised = True
-        _warn(
-            "Jobmon's run had not returned, and this Slurm allocation ends at "
-            f"{datetime.fromtimestamp(end).astimezone():%Y-%m-%d %H:%M:%S %Z}, so the "
-            "bridge stopped waiting for the workflow and settles the run."
-        )
-        raise BridgeInterrupted(INTERRUPTED_EXIT_CODE)
+    @contextmanager
+    def wait(end: int | None, margin: int) -> Iterator[None]:
+        """Let the first signal, or the alarm before ``end``, raise BridgeInterrupted."""
+        nonlocal waiting, waited, raised
+        previous_alarm = signal.getsignal(signal.SIGALRM)
+        delay = None if end is None else end - margin / 2 - time.time()
+        alarm_set = False
+
+        def alarm(signum: int, frame: FrameType | None) -> None:
+            """Say why the bridge stops waiting and raise, unless an interrupt was raised."""
+            nonlocal raised
+            if not waiting or raised or end is None:
+                return
+            raised = True
+            _warn(
+                "Jobmon's run had not returned, and this Slurm allocation ends at "
+                f"{datetime.fromtimestamp(end).astimezone():%Y-%m-%d %H:%M:%S %Z}, so the "
+                "bridge stopped waiting for the workflow and settles the run."
+            )
+            raise BridgeInterrupted(INTERRUPTED_EXIT_CODE)
+
+        try:
+            waiting = waited = True
+            if early and not raised:
+                raised = True
+                raise BridgeInterrupted(INTERRUPTED_EXIT_CODE)
+            if delay is not None and delay > 0:
+                signal.signal(signal.SIGALRM, alarm)
+                alarm_set = True
+                signal.setitimer(signal.ITIMER_REAL, delay)
+            yield
+        finally:
+            waiting = False
+            if alarm_set:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                _restore_handler(signal.SIGALRM, alarm, previous_alarm)
 
     try:
         for signum in previous:
             signal.signal(signum, handler)
-        if delay is not None and delay > 0:
-            signal.signal(signal.SIGALRM, alarm)
-            alarm_set = True
-            signal.setitimer(signal.ITIMER_REAL, delay)
-        yield
+        yield wait
     finally:
         active = False
-        if alarm_set:
-            signal.setitimer(signal.ITIMER_REAL, 0)
-            _restore_handler(signal.SIGALRM, alarm, previous_alarm)
         # Jobmon's logging setup can put a handler in front of this one that calls it and
         # stays installed. Switched off, this one then passes the signal to ``previous``.
         for signum, handling in previous.items():
