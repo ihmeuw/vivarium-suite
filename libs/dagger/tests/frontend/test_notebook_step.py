@@ -1804,9 +1804,9 @@ def test_describe_notebook_failure_is_none_for_a_task_that_is_not_a_notebook_ste
     tmp_path: Path,
 ) -> None:
     """A python_step task and a hand-built command task, each with a CalledProcessError, are described as None."""
-    registry = FileRegistry(tmp_path / "out", "run1")
+    registry = _registry(tmp_path)
     python_task = python_step(
-        _offset_table, inputs={}, outputs="offset.parquet", registry=registry
+        _offset_table, inputs={"table": "raw"}, outputs="offset.parquet", registry=registry
     )
     command_task = Task(
         name="shout",

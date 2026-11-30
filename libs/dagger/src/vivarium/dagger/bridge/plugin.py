@@ -23,7 +23,8 @@ pytask's configuration, so a build sets the bridge's keys there:
     A step's :attr:`~vivarium.dagger.backend.task.Task.resources` override them key by
     key. The default is an empty dict.
 ``jobmon_max_attempts``
-    How many times Jobmon tries each step. The default is :data:`DEFAULT_MAX_ATTEMPTS`.
+    How many times Jobmon tries each step. The default is :data:`DEFAULT_MAX_ATTEMPTS`,
+    one attempt, so a step that fails is not tried again.
 ``jobmon_resource_scales``
     How much Jobmon raises each named resource after a step fails for lack of it, as a
     fraction, such as ``{"memory": 0.5}``. The default, ``None``, keeps Jobmon's own,
@@ -81,10 +82,19 @@ room for that. Jobmon's timeout needs no signal, so it works however the build w
 started. If Jobmon has not returned by half the margin before the end, the build stops
 waiting anyway and settles in the same way, and prints a line saying so. When the
 build's process gets SIGTERM or SIGHUP, it also stops waiting for the workflow and
-settles in the same way. A signal that the process already ignores, as SIGHUP is under
-``nohup``, stays ignored. The stop at half the margin uses an alarm signal, so it and
-the stop on SIGTERM or SIGHUP work only when the build runs in its process's main
-thread. In a Jupyter or IPython kernel, Jobmon waits for the workflow in a thread of its
+settles in the same way. A SIGTERM or SIGHUP that comes again, as Slurm sends SIGTERM
+twice at a time limit, is ignored until the build has settled and written the run's state
+file. So is one that first arrives while the build settles a run that was not
+interrupted, after the workflow finished or Jobmon's timeout stopped it: the build prints
+nothing about it and ends as it would have without it. SIGINT (Ctrl-C) and SIGKILL still
+stop the build while it settles; after SIGINT, pytask's lockfile journal keeps the steps
+recorded so far and the state file keeps the status ``"running"``. When the state file
+is written, SIGTERM and SIGHUP get their earlier handling again, by default ending the
+process, so a second signal that arrives after a short settlement can still end the
+process before pytask prints its summary. A signal that the process already ignores, as
+SIGHUP is under ``nohup``, stays ignored. The stop at half the margin uses an alarm
+signal, so it and the stop on SIGTERM or SIGHUP work only when the build runs in its
+process's main thread. In a Jupyter or IPython kernel, Jobmon waits for the workflow in a thread of its
 own, so none of them ends the wait there, and only Jobmon's timeout does. After it
 settles, the build ends with pytask's summary and is not killed,
 and it fails unless every step was recorded as successful. The bridge does not cancel
@@ -123,13 +133,32 @@ LOCAL_ONLY_MODES: tuple[str, ...] = ("dry_run", "explain", "pdb", "trace")
 DEFAULT_CLUSTER = "slurm"
 """The Jobmon cluster that a build runs on when it does not set ``jobmon_cluster``."""
 
-DEFAULT_MAX_ATTEMPTS = 2
+DEFAULT_MAX_ATTEMPTS = 1
 """How many times Jobmon tries each step when a build does not set
 ``jobmon_max_attempts``."""
 
 DEFAULT_SETTLE_MARGIN = 300
 """How many seconds before a Slurm allocation ends a build stops waiting for the workflow
 and settles, when it does not set ``jobmon_settle_margin``."""
+
+
+def _bridge_defaults() -> dict[str, Any]:
+    """Return a new dict of each of the bridge's configuration keys and its default."""
+    return {
+        "jobmon": False,
+        "jobmon_cluster": DEFAULT_CLUSTER,
+        "jobmon_resources": {},
+        "jobmon_max_attempts": DEFAULT_MAX_ATTEMPTS,
+        "jobmon_resource_scales": None,
+        "jobmon_timeout": None,
+        "jobmon_settle_margin": DEFAULT_SETTLE_MARGIN,
+    }
+
+
+BRIDGE_KEYS: tuple[str, ...] = tuple(_bridge_defaults())
+"""The configuration keys that the bridge reads, as this module's description lists them.
+:func:`~vivarium.dagger.frontend.execution.run` refuses any other keyword that starts
+with ``jobmon``."""
 
 
 @hookimpl
@@ -144,13 +173,8 @@ def pytask_parse_config(config: dict[str, Any]) -> None:
     config
         pytask's configuration for the build.
     """
-    config.setdefault("jobmon", False)
-    config.setdefault("jobmon_cluster", DEFAULT_CLUSTER)
-    config.setdefault("jobmon_resources", {})
-    config.setdefault("jobmon_max_attempts", DEFAULT_MAX_ATTEMPTS)
-    config.setdefault("jobmon_resource_scales", None)
-    config.setdefault("jobmon_timeout", None)
-    config.setdefault("jobmon_settle_margin", DEFAULT_SETTLE_MARGIN)
+    for key, default in _bridge_defaults().items():
+        config.setdefault(key, default)
 
 
 @hookimpl(trylast=True)

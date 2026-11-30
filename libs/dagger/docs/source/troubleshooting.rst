@@ -60,6 +60,24 @@ stop, and if you confirm, the result is the same.
    started may still be running. Run the same command again to run the pipeline
    again.
 
+From the first SIGTERM or SIGHUP until ``dagger`` has recorded the steps and written the
+run's state file, it ignores every other SIGTERM and SIGHUP. A signal that comes again,
+as Slurm sends SIGTERM twice at a time limit, therefore does not stop the recording.
+After the state file is written, a signal ends the process as usual. If no step or only
+a few steps had finished, the recording takes a few milliseconds, and a second signal
+can then end ``dagger`` before it prints the message above. The process then ends with
+the signal's exit status (143 for SIGTERM in a shell) and not 130, and the state file
+already says that the run was interrupted, so nothing that was recorded is lost.
+
+``dagger`` also ignores SIGTERM and SIGHUP while it records the steps of a workflow that
+was not interrupted, that is, one that finished or that Jobmon stopped at its time
+limit. It prints nothing about the signal, completes the recording, and exits with the
+status it would have had without the signal: 0 if every step succeeded, and 1 if not. A
+plain ``kill <pid>`` thus does nothing in this phase, however often you send it. To stop
+``dagger`` while it records, press Ctrl-C or send SIGINT (``kill -INT <pid>``). A command
+that a script starts in the background can have SIGINT ignored, and then only
+``kill -9 <pid>`` stops it.
+
 If the process is killed outright, it prints nothing and records nothing.
 
 Which of these happens depends on how you started ``dagger``. At the time limit, Slurm
@@ -136,8 +154,8 @@ the step writes its result. Each step runs on a compute node, which cannot see t
 ``/tmp`` of the host that runs ``dagger``. When the step's runner does not find the run
 directory, it runs nothing and writes the message below to the standard error of its
 Slurm job. Jobmon keeps the end of that stream with the failed attempt, so you see the
-message in Jobmon's GUI and not in ``dagger``'s output. Jobmon tries the step again up
-to the ``-m/--max-attempts`` limit before it gives up.
+message in Jobmon's GUI and not in ``dagger``'s output. With ``-m/--max-attempts`` set
+above its default of 1, Jobmon tries the step again up to that limit before it gives up.
 
 .. code-block:: text
 
@@ -341,8 +359,8 @@ write every output on every run (see "Steps that run a command" in
 keeps its keys, and its ``write`` refuses a key that the file already holds. The command
 therefore finds the artifact from the earlier run and fails on the first key it writes
 again. In the alpha a command step runs on every run, so this happens on the second run
-of the pipeline. A step that failed partway, and Jobmon's next attempt at the same step,
-also start from the half-written file.
+of the pipeline. A step that failed partway, and Jobmon's next attempt at the same step
+when ``-m/--max-attempts`` is 2 or more, also start from the half-written file.
 
 Delete the artifact before you open it. In the script that the step runs:
 
@@ -424,9 +442,9 @@ then gives the cause, which is one of these:
   workflow was bound`` (see
   `The run stopped when the allocation ended or the session closed`_).
 - ``the workflow ended without a result for the step, as when the step's runner is
-  killed on its node``. Slurm kills a step that runs out of memory or time, and Jobmon
-  tries it again, with more memory or runtime, up to the ``-m/--max-attempts``
-  limit. If the root is on a node's own disk, this is the cause
+  killed on its node``. Slurm kills a step that runs out of memory or time. With
+  ``-m/--max-attempts`` set above its default of 1, Jobmon tries it again, with more
+  memory or runtime, up to that limit. If the root is on a node's own disk, this is the cause
   too (see `Steps fail with no result when the pipeline's root is on /tmp`_).
 
 Each step's whole output, past the 64 KiB in the report and also up to the moment a

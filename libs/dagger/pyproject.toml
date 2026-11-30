@@ -32,9 +32,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Jobmon stays out of the base install. The installer pins the Jobmon set that the bridge
-# and the `dagger` runner are tested against, and supplies IHME's server config.
-cluster = ["jobmon_installer_ihme==10.12.2"]
+# Jobmon stays out of the base install. The installer supplies IHME's server config and a
+# Jobmon set in the series the bridge supports; 10.12.2 and 10.12.3 are both tested. The
+# upper bound keeps out the next minor release until it is tested.
+cluster = ["jobmon_installer_ihme>=10.12.2,<10.13"]
 # Dagger's `simulation` step runs psimulate, which brings in vivarium-engine. The step
 # imports it only when a workflow uses it, so other workflows don't need the engine.
 simulation = ["vivarium-psimulate>=1.0.0"]

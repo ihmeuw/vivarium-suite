@@ -120,11 +120,17 @@ other's output directory, or a run's outputs would hold the state of every run.
 Write a definition with the step methods. The lower layer under them,
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`, adds a task that was compiled
 with a step function directly or built by hand, and ``dagger preview`` names each output
-of such a task, and each input whose file key the pipeline does not know, by path.
+of such a task, and each input whose file key the pipeline does not know, by path. Such a
+task is built from objects of the backend package, ``vivarium.dagger.backend``
+(:class:`~vivarium.dagger.backend.task.Task` and the node functions of
+:mod:`~vivarium.dagger.backend.nodes`), and its outputs are not checked to be inside the
+run's output directory. A definition that uses only the step methods imports nothing
+from the backend.
 
 This example has three steps in a chain. The ``population`` step writes a table,
 ``adults`` reads it, and ``summary`` reads the output of ``adults``. Everything a
-definition needs is imported from ``vivarium.dagger.frontend``:
+definition written with the step methods needs is imported from
+``vivarium.dagger.frontend``:
 
 .. literalinclude:: ../../tests/frontend/pipeline_example/pipeline.py
    :language: python
@@ -317,8 +323,11 @@ exits with status 2 before anything is written.
 
 A step function defined in the definition file runs on the compute node without any
 change to ``PYTHONPATH``: each step tells the node the directory that its function's
-module was imported from. That directory, and any modules the definition imports from
-it, must be readable from every compute node. The pipeline's root, its outputs, and its
+module was imported from, and the node puts that directory first on ``sys.path``, as a
+local run does. The directory that the job starts in is not on the node's ``sys.path``,
+so a module there with the same name does not take the place of the step's module. That
+directory, and any modules the definition imports from it, must be readable from every
+compute node. The pipeline's root, its outputs, and its
 inputs must be on storage that every compute node can read and write, such as a team
 share. A node's own
 disk, such as ``/tmp``, does not work.
@@ -341,8 +350,10 @@ before it, key by key:
    ``p.add_python_step(..., resources={"memory": 16, "runtime": 7200})``.
 
 Memory is in gigabytes and runtime in seconds. ``-m/--max-attempts`` sets how many times
-Jobmon tries each step; the default is 2. Jobmon raises a step's memory and runtime by
-half when it retries a step that ran out of them.
+Jobmon tries each step; the default is 1, so a step that fails is not tried again. With
+``-m 2`` or more, Jobmon tries a failed step again, and raises its memory and runtime by
+half when it ran out of them. Jobmon tries the step again whatever made it fail, also a
+bug in the step's own code.
 
 Every step needs a project. If some step would have none, ``dagger`` names each such step
 and the three ways to set a project (``-P``, ``Pipeline(resources=...)``, and the step's
@@ -363,7 +374,9 @@ example from a script. With ``jobmon=True`` it runs the steps through Jobmon, as
    run(pipeline, jobmon=True, jobmon_resources={"project": "proj_example"})
 
 ``jobmon_resources`` takes the place of ``-P`` and ``-q``, ``jobmon_max_attempts`` the
-place of ``-m``, and ``only=`` the place of ``--until``. A run from Python needs the
+place of ``-m``, and ``only=`` the place of ``--until``. A keyword that starts with
+``jobmon`` but is not one of the bridge's keys, such as ``jobmon_max_atempts=1``, raises
+``TypeError`` before anything runs. A run from Python needs the
 ``cluster`` extra and a compute node with ``/opt/slurm/bin`` on ``PATH``, as the command
 does. :func:`~vivarium.dagger.frontend.execution.run` returns each step's outcome. It
 raises :class:`~vivarium.dagger.frontend.execution.StepFailed` when a step fails,
@@ -395,9 +408,18 @@ workflow that takes long to submit stops correspondingly later, and the margin m
 leave room for that. If the ``dagger`` process gets SIGTERM or SIGHUP while the workflow
 runs, it stops waiting in the same way, prints ``Interrupted.`` with the Jobmon workflow
 id, and says to run the same command again to run the pipeline again. It exits with
-status 130. A signal that the process already ignores, as SIGHUP is under ``nohup``,
-stays ignored. In a Jupyter or IPython kernel, a signal does not stop the wait, and only
-the margin before the allocation ends does. If the connection of an interactive
+status 130. Until ``dagger`` has recorded the steps and written the run's state file, it
+ignores every other SIGTERM and SIGHUP. So a signal that comes again does not stop the
+recording, and a signal that first arrives while ``dagger`` records a workflow that
+finished, or that Jobmon stopped at its time limit, has no effect: ``dagger`` prints
+nothing about it and exits with the status it would have had without it. To stop
+``dagger`` while it records, press Ctrl-C or send SIGINT, or send SIGKILL. After the
+state file is written, a signal ends the process as usual. When there was little to
+record, a second signal can thus still end ``dagger`` before it prints ``Interrupted.``,
+with the signal's exit status and not 130; nothing that was recorded is lost then. A
+signal that the process already ignores, as SIGHUP is under ``nohup``, stays ignored. In
+a Jupyter or IPython kernel, a signal does not stop the wait, and only the margin before
+the allocation ends does. If the connection of an interactive
 ``srun --pty`` session drops, Slurm kills ``dagger`` at once and nothing is recorded, so
 run a long build in a batch job, or start ``srun`` inside ``tmux`` or ``screen`` on the
 login node. The workflow is not cancelled, so its jobs that already started can still be
@@ -421,9 +443,15 @@ inside an allocation, for example:
 
 psimulate submits its own Jobmon workflow and waits for it to finish. The allocation
 that the step runs in must last for the whole simulation, and so must the step's
-``resources`` runtime when the definition runs through Jobmon. psimulate stops waiting
-when the allocation's time runs out, and the step then fails because some simulations
-did not finish.
+``resources`` runtime when the definition runs through Jobmon (see
+`Running a simulation step through Jobmon`_). psimulate stops waiting at most 120
+seconds before the time of the step's job runs out (with ``--local``, the time of the
+allocation), with Jobmon's error ``Not all tasks completed within the given workflow
+timeout length``. The step then fails before it can check the run. ``dagger``'s line for
+the step is the line for a command that failed before the check wrote a message (see
+`When a step fails`_), and pytask's report for the step has Jobmon's error. The step
+does not cancel the simulations that had started, so they can keep running on the
+cluster.
 
 ``outputs`` names the run directory. A step that reads the simulation's results names
 the same key as an input and receives the run directory's path: a ``pathlib.Path`` in a
@@ -479,6 +507,59 @@ In a model's pipeline, ``env`` names the model's environment. The example uses
 ``sys.prefix``, the environment that ``dagger`` runs in, so that it needs no other
 environment; that environment must then have ``vivarium-psimulate`` with its
 ``cluster`` extra.
+
+Running a simulation step through Jobmon
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When a pipeline runs through Jobmon, a simulation step is one Jobmon task. The task's job
+runs ``psimulate run`` on a compute node. psimulate submits the simulations as a Jobmon
+workflow of its own and waits for that workflow, so the step's job holds its node until
+the last simulation ends. The ``dagger`` process waits for the step and stops waiting
+five minutes before its own allocation ends (see `When a run through Jobmon stops`_).
+The allocation that ``dagger`` runs in must therefore last for the time that the step
+waits in the queue, the step's whole run, and five minutes more.
+
+The step's ``resources`` are for psimulate's own process, not for the simulations:
+
+- ``runtime`` must be longer than the whole simulation. Add up the time that the
+  simulations wait in the queue, the time that they run, including their retries, the
+  120 seconds that psimulate keeps from the step's own job to stop cleanly, and about a
+  minute for psimulate to submit the simulations and for the step to check the run after
+  them. ``dagger``'s default runtime (see `Compute resources`_) is enough only for a
+  short simulation.
+- ``memory`` is for psimulate's process, which submits the simulations and waits for
+  them. ``dagger``'s default memory was enough for a toy model of four simulations,
+  whose step used at most 0.44 GB. A step with many more simulations can need more.
+- The memory and the run time of each simulation are psimulate's options
+  ``peak_memory`` and ``max_runtime``, and how many times psimulate tries each
+  simulation is its option ``max_attempts``. Set these in the step's ``options``.
+
+If the step's job has less than 120 seconds left when psimulate starts, psimulate stops
+at once without submitting any simulation. The step then fails with the line for a
+command that failed before the check wrote a message (see `When a step fails`_), and
+pytask's report for the step has psimulate's error: ``SLURM allocation has <time>
+remaining, which is less than the 120s safety buffer``.
+
+For example, for a step whose simulations each take up to eight hours:
+
+.. code-block:: python
+
+   p.add_simulation_step(
+       spec=HERE / "model_spec.yaml",
+       branches=HERE / "branches.yaml",
+       outputs="sims/main",
+       env="simulation",
+       options={"project": "proj_example", "max_runtime": "08:00:00", "peak_memory": 3},
+       resources={"runtime": 24 * 3600, "memory": 2},
+   )
+
+Jobmon's own attempts at each step (``-m/--max-attempts``, see `Compute resources`_)
+are separate from psimulate's ``max_attempts``. By default Jobmon tries a step once. With
+``-m 2`` or more, Jobmon's next attempt at a failed simulation step runs the whole
+simulation again, including the simulations that finished in the earlier attempt. If
+that attempt succeeds, the step succeeds, and nothing in ``dagger``'s output shows that
+the first attempt failed. ``-m`` applies to every step of the run, not only to
+simulation steps.
 
 When a step fails
 -----------------
@@ -586,7 +667,10 @@ Each of these exits with status 2 before any step runs:
   inputs and the outputs of the steps defined before the one that reads the key.
   A notebook step that passes a name its notebook's ``parameters`` cell does not
   assign, or passes names to a notebook with no such cell, is rejected with an error
-  that names the step, the notebook and each name.
+  that names the step, the notebook and each name. A Python step whose function cannot
+  take the step's input names as keyword arguments, because an input name is not one of
+  its parameters or a required parameter has no input, is rejected with an error that
+  names the step, the function and the parameter.
 - A step is added to a ``Pipeline`` with the name of a step already added, or with a
   output that a step already added produces. The ``Pipeline`` refuses the step when it
   is added, so the traceback ends on the line of the definition that adds it, and the
@@ -622,6 +706,19 @@ prints only the file, the line number, the line with a caret under the error, an
 ``SyntaxError``, as Python does.
 
 The full reference for the command and its options is in :mod:`vivarium.dagger.cli`.
+
+What a Python step writes
+-------------------------
+
+A Python step's function returns a pandas DataFrame, and the step saves it at its
+output key in the format that the key's suffix names, ``.parquet`` or ``.csv``. A key
+with another suffix is refused when the step is added. A ``.csv`` file does not keep
+the DataFrame's index, and a ``.parquet`` file does. To keep an index in a CSV file,
+call ``reset_index()`` in the function before it returns.
+
+A Python step writes only tables. For a file of another kind, such as an HDF artifact
+or a figure, use a command step that runs a script (see `Steps that run a command`_)
+or a notebook step (see `Notebook steps`_).
 
 Steps with several outputs
 --------------------------
@@ -699,11 +796,16 @@ the definition is loaded, with the valid names and, when one is close, the close
 The command does not have to use every name. An input that it does not name still runs
 the step after the input's producer.
 
-The command runs under ``/bin/sh``, not bash, both with ``--local`` and on a compute
-node. On Ubuntu that is dash. Use POSIX sh syntax only: bash forms such as ``[[ ]]``,
-``source``, ``set -o pipefail`` and ``{a,b}`` fail. In a pipe ``a | b``, the step's
-status is the status of ``b`` alone, so a failure of ``a`` is lost. When you need bash,
-write ``bash -c '...'`` or put the work in a script.
+The command runs under bash with ``pipefail`` set (``/bin/bash -o pipefail -c``), both
+with ``--local`` and on a compute node. In a pipe ``a | b``, the step fails when ``a``
+fails, as well as when ``b`` fails. A pipe that ends before its left side does fails
+too: in ``producer | head -1``, ``producer`` can exit with status 141 (SIGPIPE) once
+``head`` has stopped reading. Do not answer a tool's prompts with ``yes y | tool``,
+because ``yes`` never stops by itself and the step always fails. Write to a new, empty
+output directory so that the tool has nothing to ask, or use the tool's
+non-interactive option. Bash reads the file that ``BASH_ENV`` names before it runs the
+command, so a ``BASH_ENV`` in the environment that runs ``dagger`` applies to every
+step.
 
 ``env`` names the environment whose ``bin`` directories go first on ``PATH`` while the
 command runs, for every part of a command such as ``a && b``. It is a conda env or venv

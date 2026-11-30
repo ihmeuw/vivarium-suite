@@ -7,18 +7,20 @@ builds them with ``jobmon=True`` needs the ``node_pythonpath`` fixture.
 import json
 import re
 import tomllib
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from pytask import ExecutionReport, Session, TaskOutcome
+from pytask import ExecutionReport, PTask, Session, TaskOutcome, hookimpl
 
 from tests.bridge import step_targets
 from vivarium.dagger.backend.build import build
 from vivarium.dagger.backend.lock import RUN_LOCK_NAME
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry
+from vivarium.dagger.bridge import plugin
 from vivarium.dagger.bridge.execute import RemoteTaskFailed
 from vivarium.dagger.bridge.state import RUNS_DIR, STATE_FILE, RunState, read_run_state
 from vivarium.dagger.frontend.python_step import python_step
@@ -209,3 +211,47 @@ def only_state(root: Path) -> RunState:
 def run_lock_path(tmp_path: Path) -> Path:
     """Return the run lock file of the builds under ``tmp_path``, in :func:`build_root`."""
     return build_root(tmp_path) / RUN_LOCK_NAME
+
+
+class _AtRecording:
+    """A pytask plugin that calls :attr:`action` when the bridge starts to record a step."""
+
+    def __init__(self, action: Callable[[str], None]) -> None:
+        """Keep the function to call."""
+        self.action = action
+
+    # The hook is firstresult and pytask's live display answers it first with True.
+    @hookimpl(tryfirst=True)
+    def pytask_execute_task_log_start(self, session: Session, task: PTask) -> None:
+        """Call the action with the step's name, but not while the bridge plans."""
+        if not session.config["dry_run"]:
+            self.action(task.name)
+
+
+@contextmanager
+def at_recording(action: Callable[[str], None]) -> Iterator[None]:
+    """Call ``action`` when a bridged build in the block starts to record each step.
+
+    The bridge records a step after the Jobmon run has stopped and before it writes the
+    run's final state, so ``action`` runs between the two, in the build's process and
+    thread.
+
+    Parameters
+    ----------
+    action
+        Called with the name of each step that the bridge records, as its recording
+        starts.
+    """
+    bridge_post_parse = plugin.pytask_post_parse
+
+    @hookimpl(trylast=True)
+    def pytask_post_parse(config: dict[str, Any]) -> None:
+        """Register the bridge as usual, then the plugin that calls ``action``."""
+        bridge_post_parse(config)
+        config["pm"].register(_AtRecording(action))
+
+    plugin.pytask_post_parse = pytask_post_parse
+    try:
+        yield
+    finally:
+        plugin.pytask_post_parse = bridge_post_parse
