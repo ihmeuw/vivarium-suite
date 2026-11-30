@@ -682,6 +682,19 @@ prints only the file, the line number, the line with a caret under the error, an
 
 The full reference for the command and its options is in :mod:`vivarium.dagger.cli`.
 
+What a Python step writes
+-------------------------
+
+A Python step's function returns a pandas DataFrame, and the step saves it at its
+output key in the format that the key's suffix names, ``.parquet`` or ``.csv``. A key
+with another suffix is refused when the step is added. A ``.csv`` file does not keep
+the DataFrame's index, and a ``.parquet`` file does. To keep an index in a CSV file,
+call ``reset_index()`` in the function before it returns.
+
+A Python step writes only tables. For a file of another kind, such as an HDF artifact
+or a figure, use a command step that runs a script (see `Steps that run a command`_)
+or a notebook step (see `Notebook steps`_).
+
 Steps with several outputs
 --------------------------
 

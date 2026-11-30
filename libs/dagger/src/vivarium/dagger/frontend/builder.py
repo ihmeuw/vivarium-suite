@@ -226,7 +226,7 @@ class Pipeline:
             The file key of the step's output, or a mapping of output names to file
             keys; with a mapping, ``target`` returns a dict with exactly those names.
             Each key's suffix, ``.parquet`` or ``.csv``, names the format its DataFrame
-            is saved in.
+            is saved in. A ``.csv`` file does not keep the DataFrame's index.
         resources
             Compute resources for this step in a run through Jobmon, such as
             ``{"memory": 16, "runtime": 7200}``. They override the pipeline's
