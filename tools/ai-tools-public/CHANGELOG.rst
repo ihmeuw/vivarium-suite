@@ -1,4 +1,4 @@
-**0.6.0 - 11/25/26**
+**0.6.0 - 11/30/26**
 
 - Move ``_test_summarizer`` and the PR test summary to ``simsci-internal``
 
