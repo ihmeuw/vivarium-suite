@@ -1,4 +1,4 @@
-**6.1.2 - 11/25/26**
+**6.1.2 - 11/30/26**
 
 - Name the components that registered modifiers in the warning for a pipeline
   with no source
