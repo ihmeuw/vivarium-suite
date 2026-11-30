@@ -25,7 +25,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
-from pytask import Mark, PathNode, PTask, Session, TaskOutcome, hookimpl
+from pytask import Mark, PTask, Session, TaskOutcome, hookimpl
 
 from tests.bridge import step_targets
 from tests.bridge.helpers import (
@@ -44,6 +44,7 @@ from tests.bridge.helpers import (
     constant_steps,
     journal_holds,
     lockfile_entries,
+    lockfile_entries_without,
     make_dir,
     only_state,
     registry,
@@ -57,7 +58,7 @@ from tests.bridge.helpers import (
     wait_until,
 )
 from vivarium.dagger.backend.build import build, outcomes
-from vivarium.dagger.backend.nodes import file_node
+from vivarium.dagger.backend.nodes import Condition, FileNode, file_node
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry
 from vivarium.dagger.bridge import execute
@@ -102,9 +103,6 @@ _RECORDING_THREAD = "dagger-bridge-recording"
 
 _CANNOT_START = "can't start new thread"
 """Message of the RuntimeError that Python raises when it cannot start a thread."""
-
-_STATE_ERROR = "the state of the product could not be read, on purpose"
-"""Message of the OSError that a test raises from a product node's ``state``."""
 
 _BUILD_SECONDS = 120.0
 """The most seconds that a test gives a bridged build that it runs in a second thread."""
@@ -495,9 +493,11 @@ def test_an_input_edited_after_its_step_was_recorded_runs_the_step_in_the_next_b
     build(unedited.tasks, unedited.state)
     _rewrite(edited_first.inputs["raw"])
     build(edited_first.tasks, edited_first.state)
-    before_the_edit = lockfile_entries(unedited.state)[first]
+    # The root input is saved under its absolute path, which holds its fixture's directory.
+    before_the_edit = lockfile_entries_without(unedited.state, tmp_path / "unedited")[first]
+    edited_before = lockfile_entries_without(edited_first.state, tmp_path / "edited_first")
     # A step's entry holds the state of its input, so it tells the two inputs apart.
-    assert lockfile_entries(edited_first.state)[first] != before_the_edit
+    assert edited_before[first] != before_the_edit
 
     def edit_once_recorded(jobmon_run: JobmonRun) -> None:
         """Edit the first step's root input once the journal holds the step."""
@@ -505,7 +505,9 @@ def test_an_input_edited_after_its_step_was_recorded_runs_the_step_in_the_next_b
         _rewrite(fx.inputs["raw"])
 
     _bridged(fx.tasks, fx.state, _Scripted(after=edit_once_recorded))
-    recorded_entry = lockfile_entries(fx.state)[first]
+    recorded_entry = lockfile_entries_without(fx.state, tmp_path / "edited_during_the_run")[
+        first
+    ]
     next_build = FakeJobmon()
     _bridged(fx.tasks, fx.state, next_build)
 
@@ -1088,32 +1090,32 @@ def test_record_ready_leaves_a_success_whose_product_is_missing_and_records_it_o
     _build_recording_by_hand(tasks, build_root(tmp_path), scenario)
 
 
-def test_record_ready_leaves_a_step_whose_product_state_raises_oserror_and_records_it_later(
+def test_record_ready_leaves_a_step_whose_product_is_not_readable_yet_and_records_it_later(
     tmp_path: Path,
 ) -> None:
-    """_record_ready, given a submitted task whose result reports success and one of whose product nodes raises OSError from state(), leaves it with no report and out of the recorded set, and a later call after state() stops raising records it as SUCCESS."""
+    """_record_ready, given a submitted task whose result reports success and one of whose products is not readable yet (its node's condition() is 'missing'), leaves it with no report and out of the recorded set, and a later call after the product can be read records it as SUCCESS."""
     name = "only.parquet"
     artifacts = registry(tmp_path)
     product = artifacts.path_for(name)
-    state = PathNode.state
-    refused: list[str] = []
+    condition = FileNode.condition
+    asked: list[str] = []
 
-    def state_unless_the_product(node: PathNode) -> str | None:
-        """Return the node's state, or raise OSError if the node is the step's product."""
+    def missing_if_the_product(node: FileNode) -> Condition:
+        """Return the node's condition, or 'missing' if the node is the step's product."""
         if node.path != product:
-            return state(node)
-        refused.append(str(node.path))
-        raise OSError(_STATE_ERROR)
+            return condition(node)
+        asked.append(str(node.path))
+        return "missing"
 
     def scenario(given: _Passes) -> None:
-        """Record while the product's state cannot be read, then once it can."""
+        """Record while the product is not readable, then once it is."""
         assert read_result(given.result_path(name))["success"] is True
         with pytest.MonkeyPatch.context() as monkeypatch:
-            monkeypatch.setattr(PathNode, "state", state_unless_the_product)
+            monkeypatch.setattr(FileNode, "condition", missing_if_the_product)
 
             assert given.record_ready() == []
             assert given.recorded == set()
-            assert refused, "_record_ready did not read the state of the step's product."
+            assert asked, "_record_ready did not ask the condition of the step's product."
 
         assert given.record_ready() == [(name, TaskOutcome.SUCCESS)]
         assert given.recorded == {given.signature(name)}

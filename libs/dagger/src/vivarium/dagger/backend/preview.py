@@ -15,6 +15,7 @@ from typing import Any
 import pytask
 
 from vivarium.dagger.backend.build import CODE_ID_KEY, build, failure_message
+from vivarium.dagger.backend.nodes import CONDITION_WORDING, node_condition
 from vivarium.dagger.backend.task import Task
 
 
@@ -23,10 +24,12 @@ class Reason:
     """One reason pytask gave for a step being stale.
 
     ``str(reason)`` is a short phrase. The phrases are ``"<node> changed"``, ``"<node> is
-    missing"``, ``"<node> has no recorded state"`` (``not_in_db``), ``"first run"``,
-    ``"forced"``, and ``"<node> would run first"`` (``cascade``). Any other kind reads
-    ``"<node>: <kind>"``. When ``detail`` is not empty, the phrase ends with
-    ``" (<detail>; <detail>)"``.
+    missing"``, ``"<node> cannot be read"`` (``unreadable``), ``"<node> has no recorded
+    state"`` (``not_in_db``), ``"first run"``, ``"forced"``, and ``"<node> would run
+    first"`` (``cascade``). Any other kind reads ``"<node>: <kind>"``. When ``detail`` is
+    not empty, the phrase ends with ``" (<detail>; <detail>)"``.
+
+    A node whose condition is not ``"ok"`` gives the kind ``missing`` or ``unreadable``.
     """
 
     node: str
@@ -35,17 +38,17 @@ class Reason:
     ``'<step>::__command__'`` for a command, a step name, or ``''`` for ``forced``.
     :func:`vivarium.dagger.frontend.execution.preview` replaces it with a label."""
     kind: str
-    """pytask's reason, one of ``changed``, ``missing``, ``not_in_db``, ``first_run``,
-    ``forced``, or ``cascade``."""
+    """The reason, one of ``changed``, ``missing``, ``unreadable``, ``not_in_db``,
+    ``first_run``, ``forced``, or ``cascade``."""
     detail: tuple[str, ...] = ()
     """What the step's code identity returns from its ``explain`` method, when ``node`` is
     that identity: why the step runs on every build."""
 
     def __str__(self) -> str:
         """Return the reason as a short phrase."""
-        phrases = {
+        phrases: dict[str, str] = {
             "changed": f"{self.node} changed",
-            "missing": f"{self.node} is missing",
+            **{kind: f"{self.node} {words}" for kind, words in CONDITION_WORDING.items()},
             "not_in_db": f"{self.node} has no recorded state",
             "first_run": "first run",
             "forced": "forced",
@@ -103,7 +106,7 @@ def preview(tasks: Iterable[Task], root: Path, **kwargs: Any) -> list[StepPrevie
     tasks
         The compiled task set.
     root
-        Directory holding pytask's config, state, and lockfile (see
+        Directory holding pytask's config, lockfile and file-hash cache (see
         :func:`~vivarium.dagger.backend.build.build`).
     kwargs
         Extra keyword arguments forwarded to
@@ -136,14 +139,24 @@ def preview(tasks: Iterable[Task], root: Path, **kwargs: Any) -> list[StepPrevie
 
 def _step_preview(report: pytask.ExecutionReport) -> StepPreview:
     """Read a single step's preview off its execution report."""
+    task = report.task
+    reasons = _reasons(task.attributes.get("explanation"), task.depends_on.get(CODE_ID_KEY))
+    nodes = {
+        getattr(node, "name", None): node
+        for node in (*task.depends_on.values(), *task.produces.values())
+    }
     return StepPreview(
-        name=report.task.name,
+        name=task.name,
         outcome=report.outcome,
-        reasons=_reasons(
-            report.task.attributes.get("explanation"),
-            report.task.depends_on.get(CODE_ID_KEY),
-        ),
+        reasons=[_with_condition(reason, nodes.get(reason.node)) for reason in reasons],
     )
+
+
+def _with_condition(reason: Reason, node: object) -> Reason:
+    """Return ``reason`` with ``node``'s condition as its kind when that is not ok."""
+    # pytask compares states, so it reports a missing or unreadable node as changed.
+    condition = node_condition(node)
+    return reason if condition == "ok" else replace(reason, kind=condition)
 
 
 def _reasons(explanation: Any, code_id: Any) -> list[Reason]:

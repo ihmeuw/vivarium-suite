@@ -62,7 +62,9 @@ reads a file that no step produces through the pipeline's root inputs (see
 :doc:`root_inputs`). A step's outputs go under ``<output root>/<run name>``. The
 pipeline's root, the directory that holds its pytask state, is
 ``<output root>/.dagger/<run name>``, so two runs with different run names under one
-output root keep separate state. Pass ``state=`` to the
+output root keep separate state. The state is pytask's configuration file, its lockfile
+``pytask.lock``, its cache of file hashes, and the run lock; a build through Jobmon adds
+``.pytask/jobmon``; ``dagger`` writes no ``pytask.sqlite3``. Pass ``state=`` to the
 ``Pipeline`` to put the root somewhere else; it must be an absolute path, so that the
 state does not depend on the directory ``dagger`` is run from. Building the output root
 from the definition file's own location, as the example below does, keeps the outputs
@@ -109,10 +111,16 @@ by a file path. For this example, before its first run, the output starts like t
 ``dagger preview`` also takes ``--until``, and plans only the steps that ``dagger run``
 would run with the same option.
 
+A file that a step reads or writes and that does not exist is shown as ``file '<key>' is
+missing``, and one that exists but cannot be read, such as a directory or a file without
+read permission, as ``file '<key>' cannot be read``. The preview still completes. A build
+fails a step that reads such a file before the step runs, and fails a step that leaves
+such an output after it runs.
+
 pytask's own output is not shown while ``dagger preview`` plans. If pytask stops the plan
 for a reason other than the errors listed under `Errors in a definition or a command`_,
-for example because a step's input file is missing, ``dagger`` writes pytask's output to
-standard error, followed by a line naming pytask's exit code, and exits with status 1.
+``dagger`` writes pytask's output to standard error, followed by a line naming pytask's
+exit code, and exits with status 1.
 
 Running steps
 -------------
@@ -511,6 +519,8 @@ Each of these exits with status 2 before any step runs:
 - For a run through Jobmon: Jobmon is not installed or cannot run on this host, or a
   step would have no project (see `Running through Jobmon`_). ``-P``, ``-q`` or ``-m``
   given with ``--local`` is refused too.
+- ``dagger``'s pytask plugin is not registered in the environment. Every command then
+  refuses to build or preview. Reinstalling ``vivarium-dagger`` fixes it.
 
 For an error raised by the definition's own code, ``dagger`` prints the traceback with
 the frames of ``vivarium.dagger``, pytask, pluggy, click, and Python's import

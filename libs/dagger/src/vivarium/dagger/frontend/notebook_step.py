@@ -223,7 +223,10 @@ def notebook_step(
     return Task(
         name=task_name,
         run=command,
-        inputs={_NOTEBOOK_INPUT: file_node(source), **dependencies},
+        inputs={
+            _NOTEBOOK_INPUT: file_node(source, **registry.saved_name_roots),
+            **dependencies,
+        },
         outputs={_EXECUTED_OUTPUT: executed_node, **nodes},
         resources={} if resources is None else resources,
         env=env,

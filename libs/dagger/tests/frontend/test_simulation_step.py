@@ -47,7 +47,12 @@ from vivarium.dagger.backend.build import (
     COLLECT_SIMULATION_SCRIPT,
     COLLECT_SIMULATION_VARIABLE,
 )
-from vivarium.dagger.backend.nodes import AlwaysStaleNode, RunDirectoryNode, file_node
+from vivarium.dagger.backend.nodes import (
+    AlwaysStaleNode,
+    FileNode,
+    RunDirectoryNode,
+    file_node,
+)
 from vivarium.dagger.backend.preview import Reason, StepPreview
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
@@ -318,16 +323,30 @@ def test_name_defaults_to_outputs_and_can_be_overridden(model: _Model) -> None:
 
 
 def test_inputs_are_the_spec_and_branches_file_nodes(model: _Model) -> None:
-    """Without artifact, the task's inputs are exactly the file nodes of the resolved spec and branches paths, under '__spec__' and '__branches__'."""
+    """Without artifact, the task's inputs are exactly the file nodes of the resolved spec and branches paths, under '__spec__' and '__branches__'; each is saved under its absolute path, or as 'repo:<relative>' in a pipeline whose repository root holds the file."""
     task = _step(model, model.registry())
+    pipeline = Pipeline(model.base / "out", "run1", repository_root=model.base)
+    pipeline.add_simulation_step(
+        spec=model.spec,
+        branches=model.branches,
+        outputs=_KEY,
+        env=str(model.env),
+        options=_OPTIONS,
+    )
+    [in_a_repository] = freeze(pipeline).tasks
 
     assert set(task.inputs) == {"__spec__", "__branches__"}
     expected = {"__spec__": model.spec.resolve(), "__branches__": model.branches.resolve()}
     for name, path in expected.items():
         node = task.inputs[name]
-        assert isinstance(node, PathNode) and not isinstance(node, RunDirectoryNode), node
-        assert node == file_node(path)
+        assert isinstance(node, FileNode), node
         assert node.path == path
+        assert node.name == file_node(path).name
+        assert node.saved_name == path.as_posix()
+        placed = in_a_repository.inputs[name]
+        assert isinstance(placed, FileNode), placed
+        assert placed.path == path
+        assert placed.saved_name == f"repo:{path.relative_to(model.base).as_posix()}"
 
 
 def test_an_artifact_from_a_producing_step_is_an_input_with_the_producers_node(

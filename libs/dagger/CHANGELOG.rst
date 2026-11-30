@@ -10,6 +10,11 @@
   can skip a step whose code is unchanged; a pipeline declares its ``repository_root``
 - Run a python step on every build when its code cannot be followed, such as a process
   start or a repository file that cannot be parsed, and show the cause in the preview
+- Re-run a step whose input file is replaced with its size and modification time kept
+- Save file states under names without the checkout path
+- Write no ``pytask.sqlite3`` to the state folder, and ignore one that is there
+- Fail a step before it runs when an input file is missing or cannot be read, and after it
+  runs when an output is; a preview shows "is missing" or "cannot be read"
 
 **0.1.0 - 11/04/26**
 

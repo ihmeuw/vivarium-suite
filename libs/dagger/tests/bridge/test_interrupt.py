@@ -350,8 +350,12 @@ def _run_child(code: str, tmp_path: Path, *args: str) -> subprocess.CompletedPro
     """Run ``code`` in a child Python process, with arguments ``tmp_path`` and ``args``.
 
     The child gets this process's environment, so its own node runners can import
-    ``tests.bridge.step_targets``.
+    ``tests.bridge.step_targets``. Its temporary directory is ``tmp_path / "child_tmp"``:
+    a build that a signal ends cannot remove the temporary directory of its database, so
+    that directory must be where pytest removes it.
     """
+    child_tmp = tmp_path / "child_tmp"
+    child_tmp.mkdir(exist_ok=True)
     return subprocess.run(
         [sys.executable, "-c", code, str(tmp_path), *args],
         capture_output=True,
@@ -359,6 +363,7 @@ def _run_child(code: str, tmp_path: Path, *args: str) -> subprocess.CompletedPro
         cwd=tmp_path,
         timeout=_CHILD_TIMEOUT,
         check=False,
+        env={**os.environ, "TMPDIR": str(child_tmp)},
     )
 
 

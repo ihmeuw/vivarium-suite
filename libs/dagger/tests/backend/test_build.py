@@ -1,15 +1,16 @@
 import re
 import signal
 import subprocess
+import tempfile
 from collections.abc import Callable, Mapping
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, cast
 
+import pytask
 import pytest
 from pytask import ExitCode, PNode, PythonNode, TaskOutcome
 
-import vivarium.dagger.backend.build as build_module
 from vivarium.dagger.backend.build import (
     BRIDGE_PLUGIN,
     CODE_ID_KEY,
@@ -23,6 +24,7 @@ from vivarium.dagger.backend.build import (
     to_pytask_task,
 )
 from vivarium.dagger.backend.nodes import file_node
+from vivarium.dagger.backend.preview import preview
 from vivarium.dagger.backend.task import Task
 
 
@@ -493,15 +495,42 @@ def test_bridge_plugin_names_the_module_of_the_bridge_entry_point() -> None:
 
 
 @pytest.mark.usefixtures("without_bridge_plugin")
-def test_build_with_jobmon_but_no_bridge_plugin_raises_and_writes_nothing(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "verb, flags",
+    [
+        ("build", {}),
+        ("build", {"jobmon": False}),
+        ("build", {"jobmon": True}),
+        ("build", {"dry_run": True}),
+        ("build", {"explain": True}),
+        ("build", {"jobmon": True, "dry_run": True}),
+        ("preview", {}),
+        ("preview", {"jobmon": True}),
+    ],
+    ids=[
+        "build",
+        "build_jobmon_false",
+        "build_jobmon",
+        "build_dry_run",
+        "build_explain",
+        "build_jobmon_dry_run",
+        "preview",
+        "preview_jobmon",
+    ],
+)
+def test_without_the_plugin_a_build_or_preview_raises_and_writes_nothing(
+    tmp_path: Path, verb: str, flags: dict[str, Any]
 ) -> None:
-    """build(jobmon=True) without the bridge's plugin raises ValueError before the root exists."""
+    """Without dagger's pytask plugin registered, build and preview, local or with jobmon, in a dry run or not, raise ValueError that names the plugin's module and the reinstall command before the root exists or a step runs."""
     src = _write(tmp_path / "src", "x")
     a = tmp_path / "a"
+    tasks = [_copy("a", src, a)]
 
-    with pytest.raises(ValueError, match="its pytask plugin is not registered") as excinfo:
-        build([_copy("a", src, a)], tmp_path / "state", jobmon=True)
+    with pytest.raises(ValueError) as excinfo:
+        if verb == "build":
+            build(tasks, tmp_path / "state", **flags)
+        else:
+            preview(tasks, tmp_path / "state", **flags)
 
     assert BRIDGE_PLUGIN in str(excinfo.value)
     assert "pip install -e" in str(excinfo.value)
@@ -509,36 +538,97 @@ def test_build_with_jobmon_but_no_bridge_plugin_raises_and_writes_nothing(
     assert not a.exists()
 
 
-@pytest.mark.usefixtures("without_bridge_plugin")
+class _PytaskStopped(Exception):
+    """Stand in for an error that pytask.build raises."""
+
+
+def _database_directory(url: str) -> Path:
+    """Return the directory of the database file that the sqlite file URL ``url`` names."""
+    assert url.startswith("sqlite:///"), url
+    file = Path(url.removeprefix("sqlite:///"))
+    assert file.is_absolute(), url
+    return file.parent
+
+
+@pytest.mark.parametrize("ending", ["returns", "raises"])
+def test_build_gives_pytask_a_temporary_database_outside_the_root_and_removes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """build passes pytask.build a database_url that is a sqlite:/// file URL in a directory that exists during the call and is not under the root, and the directory is gone after build returns and after pytask.build raises."""
+    root = tmp_path / "state"
+    session: Any = object()
+    seen: dict[str, Any] = {}
+
+    def fake_build(**kwargs: Any) -> Any:
+        """Record the database and whether its directory exists; return or raise."""
+        seen["url"] = kwargs.get("database_url")
+        seen["existed"] = _database_directory(str(seen["url"])).is_dir()
+        if ending == "raises":
+            raise _PytaskStopped
+        return session
+
+    monkeypatch.setattr(pytask, "build", fake_build)
+    tasks = [_copy("a", _write(tmp_path / "src", "x"), tmp_path / "a")]
+
+    if ending == "returns":
+        assert build(tasks, root) is session
+    else:
+        with pytest.raises(_PytaskStopped):
+            build(tasks, root)
+
+    directory = _database_directory(str(seen["url"])).resolve()
+    assert seen["existed"]
+    assert root.resolve() not in (directory, *directory.parents)
+    assert not directory.exists()
+
+
+def test_build_passes_a_given_database_url_unchanged_and_makes_no_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """build(database_url=...) passes that value to pytask.build unchanged, and no temporary directory exists in Python's temporary directory during the call."""
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    # A directory that tempfile makes with its default location would be in here.
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    seen: dict[str, Any] = {}
+
+    def fake_build(**kwargs: Any) -> Any:
+        """Record the database and what the temporary directory holds."""
+        seen["url"] = kwargs.get("database_url")
+        seen["made"] = sorted(scratch.iterdir())
+        return object()
+
+    monkeypatch.setattr(pytask, "build", fake_build)
+    tasks = [_copy("a", _write(tmp_path / "src", "x"), tmp_path / "a")]
+
+    build(tasks, tmp_path / "state", database_url="sqlite://")
+
+    assert seen == {"url": "sqlite://", "made": []}
+
+
 @pytest.mark.parametrize("mode", ["dry_run", "explain"])
-def test_a_local_only_build_with_jobmon_is_not_refused_without_the_bridge_plugin(
+def test_a_deleted_input_fails_its_step_in_a_build_and_not_in_a_dry_run_or_explanation(
     tmp_path: Path, mode: str
 ) -> None:
-    """With dry_run or explain the bridge keeps steps local anyway, so jobmon=True is not refused."""
+    """With a FileNode input deleted, build(dry_run=True) reports the step WOULD_BE_EXECUTED and build(explain=True) does not report it FAIL, and a build with neither reports it FAIL with a message that names the step and says '<file> is missing', and does not run its body (a marker file the body would write does not exist)."""
     src = _write(tmp_path / "src", "x")
-    a = tmp_path / "a"
-    flags: dict[str, Any] = {"jobmon": True, mode: True}
+    a, marker = tmp_path / "a", tmp_path / "the_body_ran"
+    command = f"touch {marker}; cp {src} {a}"
+    tasks = [_task("a", command, {"src": file_node(src)}, {"dst": file_node(a)})]
+    src.unlink()
+    flags: dict[str, Any] = {mode: True}
 
-    session = build([_copy("a", src, a)], tmp_path / "state", **flags)
+    planned = outcomes(build(tasks, tmp_path / "planned_state", **flags))
+    session = build(tasks, tmp_path / "state")
 
-    assert session.exit_code == ExitCode.OK
+    assert planned["a"] != TaskOutcome.FAIL
+    if mode == "dry_run":
+        assert planned == {"a": TaskOutcome.WOULD_BE_EXECUTED}
+    assert outcomes(session) == {"a": TaskOutcome.FAIL}
+    [report] = session.execution_reports
+    assert report.exc_info is not None
+    message = str(report.exc_info[1])
+    assert "Step 'a'" in message, message
+    assert "src is missing" in message, message
+    assert not marker.exists()
     assert not a.exists()
-
-
-@pytest.mark.parametrize("jobmon", [{}, {"jobmon": False}], ids=["unset", "false"])
-def test_build_without_jobmon_does_not_look_for_the_bridge_plugin(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, jobmon: dict[str, Any]
-) -> None:
-    """A build that does not ask for Jobmon never reads the entry points and runs locally."""
-
-    def fail(**kwargs: Any) -> list[Any]:
-        raise AssertionError("entry_points was read")
-
-    monkeypatch.setattr(build_module, "entry_points", fail)
-    src = _write(tmp_path / "src", "x")
-    a = tmp_path / "a"
-
-    assert outcomes(build([_copy("a", src, a)], tmp_path / "state", **jobmon)) == {
-        "a": TaskOutcome.SUCCESS
-    }
-    assert a.read_text() == "x"
