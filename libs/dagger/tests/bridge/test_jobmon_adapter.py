@@ -42,7 +42,8 @@ _SUPPORTED_VERSIONS = {
     "jobmon_core": "3.7.19",
     "jobmon_slurm": "1.15.0",
 }
-"""Versions in the supported series, as jobmon_installer_ihme 10.12.2 installs them."""
+"""Versions in the supported series, as jobmon_installer_ihme 10.12.2 installs them (10.12.3 installs
+client 3.7.10 and core 3.7.20, in the same series)."""
 
 _CLUSTER_EXTRA = "vivarium-dagger[cluster]"
 """The extra that installs the supported Jobmon set, which a failed check names."""
