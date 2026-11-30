@@ -1,4 +1,4 @@
-**0.32.3 - 11/25/26**
+**0.32.3 - 11/30/26**
 
 - ``team-conventions``: post a PR's test summaries when the PR is opened, refresh
   them after every push to it, and read the skill before a push
