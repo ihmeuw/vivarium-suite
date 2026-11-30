@@ -16,6 +16,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import pytest
 from click.testing import CliRunner, Result
 
@@ -753,3 +754,59 @@ def test_a_bridged_run_lists_failed_and_blocked_steps_in_definition_order(
     lines = [line.removeprefix("Error: ") for line in result.stderr.splitlines()]
     failed = [line.split("'")[1] for line in lines if re.match(r"Step '\w+' failed", line)]
     assert failed == ["zulu_fails", "bravo_fails"], result.stderr
+
+
+_TARGET_IN_HELPER = """\
+from pathlib import Path
+
+from vivarium.dagger.frontend import Pipeline
+from vivarium.dagger.backend.wiring import FileRegistry
+from vivarium.dagger.frontend.python_step import python_step
+
+import HELPER as helper
+
+HERE = Path(__file__).resolve().parent
+
+
+def pipeline():
+    registry = FileRegistry(HERE / "out", "run1")
+    step = python_step(
+        helper.table, inputs={}, outputs="table.parquet", registry=registry, name="table"
+    )
+    p = Pipeline(HERE / "out", "run1", state=HERE / "state")
+    p.add_task(step)
+    return p
+"""
+"""A definition of one step whose target is ``table`` in a helper module named HELPER."""
+
+_DECOY_HELPER = _HELPER.replace("[1, 2, 3]", "[7]")
+"""A helper module that returns a different frame than :data:`_HELPER`."""
+
+
+def test_a_module_beside_the_definition_wins_over_a_same_named_module_in_the_start_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A definition whose python step's target is in a module beside the definition file, run from a directory that holds a different module of the same name, writes the same output with --local and through Jobmon (FakeJobmon): the output of the module beside the definition."""
+    start = make_dir(tmp_path / "start")
+    paths: dict[str, Path] = {}
+    # One definition per run with its own helper name, so the bridged run neither skips a
+    # step that the local run recorded nor reuses the helper the local run imported.
+    for run in ("local", "bridged"):
+        directory = make_dir(tmp_path / run)
+        helper = f"helper_{uuid.uuid4().hex[:12]}"
+        (directory / f"{helper}.py").write_text(_HELPER)
+        (start / f"{helper}.py").write_text(_DECOY_HELPER)
+        paths[run] = _write_definition(directory, _TARGET_IN_HELPER.replace("HELPER", helper))
+    # FakeJobmon starts each node command in this process's working directory.
+    monkeypatch.chdir(start)
+
+    local = _dagger("run", "-c", str(paths["local"]), "--local")
+    with FakeJobmon() as jobmon:
+        bridged = _dagger("run", "-c", str(paths["bridged"]), "-P", "proj_test")
+
+    assert local.exit_code == 0, _describe(local)
+    assert bridged.exit_code == 0, _describe(bridged)
+    assert bound_names(jobmon) == [["table"]]
+    for run, path in paths.items():
+        frame = pd.read_parquet(_product(path.parent, "table"))
+        assert frame["n"].tolist() == [1, 2, 3], run

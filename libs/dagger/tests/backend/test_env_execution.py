@@ -208,6 +208,18 @@ def test_run_command_with_bin_path_raises_on_a_nonzero_exit(tmp_path: Path) -> N
         assert info.value.returncode == 3
 
 
+def test_run_command_with_bin_path_runs_bash_with_pipefail(tmp_path: Path) -> None:
+    """With and without an env, a pipe whose left side fails raises CalledProcessError, and bash syntax runs."""
+    marker = tmp_path / "bash_ran"
+    for bin_path in (None, str(_make_tool_dir(tmp_path / "bin"))):
+        with pytest.raises(subprocess.CalledProcessError) as info:
+            run_command_with_bin_path("false | true", bin_path)
+        assert info.value.returncode == 1
+        marker.unlink(missing_ok=True)
+        run_command_with_bin_path(f"[[ -d {tmp_path} ]] && touch {marker}", bin_path)
+        assert marker.exists()
+
+
 def test_run_command_with_bin_path_does_not_require_bin_python(tmp_path: Path) -> None:
     """A bin directory holding a tool but no python, as in an R-only env, runs the tool; no env check is made."""
     bin_dir, log = _make_tool_dir(tmp_path / "r_env" / "bin"), tmp_path / "log"

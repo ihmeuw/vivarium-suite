@@ -317,8 +317,11 @@ exits with status 2 before anything is written.
 
 A step function defined in the definition file runs on the compute node without any
 change to ``PYTHONPATH``: each step tells the node the directory that its function's
-module was imported from. That directory, and any modules the definition imports from
-it, must be readable from every compute node. The pipeline's root, its outputs, and its
+module was imported from, and the node puts that directory first on ``sys.path``, as a
+local run does. The directory that the job starts in is not on the node's ``sys.path``,
+so a module there with the same name does not take the place of the step's module. That
+directory, and any modules the definition imports from it, must be readable from every
+compute node. The pipeline's root, its outputs, and its
 inputs must be on storage that every compute node can read and write, such as a team
 share. A node's own
 disk, such as ``/tmp``, does not work.
@@ -341,8 +344,10 @@ before it, key by key:
    ``p.add_python_step(..., resources={"memory": 16, "runtime": 7200})``.
 
 Memory is in gigabytes and runtime in seconds. ``-m/--max-attempts`` sets how many times
-Jobmon tries each step; the default is 2. Jobmon raises a step's memory and runtime by
-half when it retries a step that ran out of them.
+Jobmon tries each step; the default is 1, so a step that fails is not tried again. With
+``-m 2`` or more, Jobmon tries a failed step again, and raises its memory and runtime by
+half when it ran out of them. Jobmon tries the step again whatever made it fail, also a
+bug in the step's own code.
 
 Every step needs a project. If some step would have none, ``dagger`` names each such step
 and the three ways to set a project (``-P``, ``Pipeline(resources=...)``, and the step's
@@ -532,12 +537,12 @@ For example, for a step whose simulations each take up to eight hours:
    )
 
 Jobmon's own attempts at each step (``-m/--max-attempts``, see `Compute resources`_)
-are separate from psimulate's ``max_attempts``. When a simulation step fails, Jobmon's
-next attempt runs the whole simulation again, including the simulations that finished
-in the earlier attempt. If that attempt succeeds, the step succeeds, and nothing in
-``dagger``'s output shows that the first attempt failed. To stop the step after its
-first failure, pass ``-m 1``, or ``jobmon_max_attempts=1`` from Python. This applies to
-every step of the run, not only to simulation steps.
+are separate from psimulate's ``max_attempts``. By default Jobmon tries a step once. With
+``-m 2`` or more, Jobmon's next attempt at a failed simulation step runs the whole
+simulation again, including the simulations that finished in the earlier attempt. If
+that attempt succeeds, the step succeeds, and nothing in ``dagger``'s output shows that
+the first attempt failed. ``-m`` applies to every step of the run, not only to
+simulation steps.
 
 When a step fails
 -----------------
@@ -771,11 +776,16 @@ the definition is loaded, with the valid names and, when one is close, the close
 The command does not have to use every name. An input that it does not name still runs
 the step after the input's producer.
 
-The command runs under ``/bin/sh``, not bash, both with ``--local`` and on a compute
-node. On Ubuntu that is dash. Use POSIX sh syntax only: bash forms such as ``[[ ]]``,
-``source``, ``set -o pipefail`` and ``{a,b}`` fail. In a pipe ``a | b``, the step's
-status is the status of ``b`` alone, so a failure of ``a`` is lost. When you need bash,
-write ``bash -c '...'`` or put the work in a script.
+The command runs under bash with ``pipefail`` set (``/bin/bash -o pipefail -c``), both
+with ``--local`` and on a compute node. In a pipe ``a | b``, the step fails when ``a``
+fails, as well as when ``b`` fails. A pipe that ends before its left side does fails
+too: in ``producer | head -1``, ``producer`` can exit with status 141 (SIGPIPE) once
+``head`` has stopped reading. Do not answer a tool's prompts with ``yes y | tool``,
+because ``yes`` never stops by itself and the step always fails. Write to a new, empty
+output directory so that the tool has nothing to ask, or use the tool's
+non-interactive option. Bash reads the file that ``BASH_ENV`` names before it runs the
+command, so a ``BASH_ENV`` in the environment that runs ``dagger`` applies to every
+step.
 
 ``env`` names the environment whose ``bin`` directories go first on ``PATH`` while the
 command runs, for every part of a command such as ``a && b``. It is a conda env or venv

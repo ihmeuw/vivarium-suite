@@ -58,12 +58,11 @@ def command_step(
     ``awk`` program ``'{print $1}'`` is written ``'{{print $1}}'``. The command does not
     have to use every input and output name.
 
-    The command runs under ``/bin/sh`` (POSIX sh, which is dash on Ubuntu), not bash,
-    both locally and on a compute node. Bash syntax such as ``[[ ]]``, ``source``,
-    ``set -o pipefail`` or ``{a,b}`` brace expansion fails there, and the status of a
-    pipe ``a | b`` is the status of ``b`` alone. To use bash, write ``bash -c '...'`` or
-    put the work in a script. The command runs in the working directory of the
-    ``dagger`` process.
+    The command runs under bash with ``pipefail`` set
+    (:data:`~vivarium.dagger.backend.build.STEP_SHELL`), both locally and on a compute
+    node, so a pipe ``a | b`` fails when ``a`` fails. A pipe whose left side does not
+    stop by itself, such as ``yes y | tool``, therefore always fails. The command runs
+    in the working directory of the ``dagger`` process.
 
     Before the command runs, the parent directory of every output is created; if that
     fails, the command does not run. Outputs that an earlier run left are not removed,
