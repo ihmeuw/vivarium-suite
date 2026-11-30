@@ -71,14 +71,21 @@ runs:
       run: cd libs/${{ inputs.library }} && make test-all
       shell: bash
 
+    - name: Find the docs Python version
+      id: docs-python
+      # Build the docs once per library, on its oldest supported Python version.
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      run: |
+        VERSION=$(python -c 'import json, sys; print(min(json.load(open(sys.argv[1])), key=lambda v: tuple(map(int, v.split(".")))))' libs/${{ inputs.library }}/python_versions.json)
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+      shell: bash
+
     - name: Build docs for ${{ inputs.library }}
-      # 3.11 is the minimum version all packages support; use it as the canonical docs build
-      if: ${{ !cancelled() && steps.verify.outcome == 'success' && inputs.python-version == '3.11' }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' && inputs.python-version == steps.docs-python.outputs.version }}
       run: cd libs/${{ inputs.library }} && make build-docs
       shell: bash
 
     - name: Test docs for ${{ inputs.library }}
-      # Run doctests on the same canonical 3.11 build as the docs build above
-      if: ${{ !cancelled() && steps.verify.outcome == 'success' && inputs.python-version == '3.11' }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' && inputs.python-version == steps.docs-python.outputs.version }}
       run: cd libs/${{ inputs.library }} && make test-docs
       shell: bash
