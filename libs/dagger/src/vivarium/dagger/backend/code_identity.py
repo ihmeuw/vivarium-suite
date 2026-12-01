@@ -81,7 +81,8 @@ Code that the environment installs, including
 anything under a ``site-packages`` or ``dist-packages`` directory or a virtual
 environment inside the repository, is not first-party; it belongs to the environment
 part of the identity, and the analysis stops there. The standard library and built-in
-modules are installed code.
+modules are installed code, and so is a file under a directory that the caller gives as
+``installed``.
 
 A module can add data files to the code part. The code that runs when a module is
 imported is its top level, including the bodies of its classes but not the bodies of its
@@ -155,6 +156,7 @@ import ast
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import sysconfig
 import time
@@ -203,6 +205,7 @@ def code_part(
     search_path: Sequence[str],
     *,
     module: str | None = None,
+    installed: Sequence[str] = (),
 ) -> CodePart:
     """Return the code part of a step whose starting point is the Python file ``start``.
 
@@ -226,6 +229,9 @@ def code_part(
         imports start from. It is not used when it is ``None`` or ``__main__``, or when
         the search path does not resolve it to ``start``; then the name is guessed from
         the longest search-path directory that holds ``start``.
+    installed
+        More directories whose files are installed code, such as the standard library
+        and site directories of another interpreter (see :func:`interpreter_paths`).
 
     Returns
     -------
@@ -240,12 +246,13 @@ def code_part(
     root = None if repository_root is None else os.path.realpath(repository_root)
     directories = tuple(os.path.abspath(entry) for entry in search_path)
     limit = sys.get_int_max_str_digits()
-    key = (start_path, given_root, root, directories, module, limit)
+    installed_directories = tuple(os.path.realpath(entry) for entry in installed)
+    key = (start_path, given_root, root, directories, module, limit, installed_directories)
     memo: _Memo = {}
     cached = _analyses.get(key)
     if cached is not None and _unchanged(cached.listed, memo):
         return cached.part
-    walk = _Walk(root, given_root, directories, memo)
+    walk = _Walk(root, given_root, directories, memo, installed_directories)
     part = walk.run(start_path, module)
     if part.established:
         _analyses[key] = _Analysis(part, tuple(walk.listed))
@@ -260,15 +267,22 @@ class CodeIdentityNode:
 
     The node implements pytask's node protocol. Its state is computed from
     :func:`code_part` for the file ``start``, with the pipeline's ``repository_root`` and
-    the build process's :data:`sys.path`, together with ``target``, so a step that
+    the build process's :data:`sys.path` unless ``search_first`` or ``interpreter``
+    changes the search path (see below), together with ``target``, so a step that
     switches to another function of an unchanged module runs again. When the code part
     is not established, the state is a new string on every call, so the step runs on
     every build. The state is never ``None`` or empty, and :meth:`state` never raises.
     Within one process the code part of one starting point is analysed once for each
     content of the files it lists.
 
-    Two nodes with the same ``name``, ``start``, ``repository_root``, ``target`` and
-    ``module`` are equal.
+    With ``search_first``, that directory is put first on the search path. With an
+    ``interpreter``, the search path and the installed directories are those that
+    :func:`interpreter_paths` gives for it, not those of the build process. With
+    ``interpreter_unknown``, the code part is not established, that text is the reason,
+    and no interpreter is started.
+
+    Two nodes with the same ``name``, ``start``, ``repository_root``, ``target``,
+    ``module``, ``search_first``, ``interpreter`` and ``interpreter_unknown`` are equal.
     """
 
     name: str
@@ -285,6 +299,16 @@ class CodeIdentityNode:
     module: str | None = None
     """The dotted name the starting file is imported by, passed to :func:`code_part`, or
     ``None`` to guess it from the file's location."""
+    search_first: Path | None = None
+    """A directory put first on the search path, as Python puts a script's own directory
+    there, or ``None`` for a step that is not a script."""
+    interpreter: Path | None = None
+    """The Python whose search path and installed directories the analysis uses (see
+    :func:`interpreter_paths`), or ``None`` for the Python that runs the build. When that
+    Python cannot be asked, the code part is not established."""
+    interpreter_unknown: str | None = None
+    """Why the step's Python is not known, such as the message for an environment that
+    does not resolve, or ``None`` when it is known."""
 
     @property
     def signature(self) -> str:
@@ -301,9 +325,26 @@ class CodeIdentityNode:
         return _state(part, self.target) if part.established else _not_established()
 
     def _code_part(self) -> CodePart:
-        """Return the code part of the node's starting file on the build's search path."""
+        """Return the code part of the node's starting file on the node's search path."""
+        if self.interpreter_unknown is not None:
+            return CodePart({}, self.interpreter_unknown)
         path = list(sys.path)
-        return code_part(self.start, self.repository_root, path, module=self.module)
+        installed: tuple[str, ...] = ()
+        if self.interpreter is not None:
+            paths = _ask_interpreter(os.fspath(self.interpreter))
+            if isinstance(paths, str):
+                reason = (
+                    f"The interpreter {self.interpreter} could not be asked for its "
+                    f"search path, so the imports of {self.start} cannot be followed: "
+                    f"{paths}"
+                )
+                return CodePart({}, reason)
+            path, installed = list(paths.search_path), paths.installed
+        if self.search_first is not None:
+            path.insert(0, str(self.search_first))
+        return code_part(
+            self.start, self.repository_root, path, module=self.module, installed=installed
+        )
 
     def explain(self) -> tuple[str, ...]:
         """Return why the step runs on every build.
@@ -341,6 +382,96 @@ class CodeIdentityNode:
 
 
 _Kind = Literal["process", "dynamic", "sys_path", "read", "parse", "simulation"]
+
+
+@dataclass(frozen=True)
+class InterpreterPaths:
+    """The search path and the installed directories of one Python interpreter."""
+
+    search_path: tuple[str, ...]
+    """The interpreter's ``sys.path``, without its first entry when that is the empty
+    string that stands for the script directory. With ``PYTHONSAFEPATH`` set there is no
+    such entry, and none is dropped."""
+    installed: tuple[str, ...]
+    """The interpreter's resolved standard library and site directories, whose files
+    are installed code."""
+
+
+def interpreter_paths(python: Path | str) -> InterpreterPaths | None:
+    """Return the search path and installed directories of the interpreter ``python``.
+
+    The first answer of each path is kept for the life of the process, and later calls
+    return it. An interpreter that gives no answer is asked again by the next call.
+
+    Parameters
+    ----------
+    python
+        The path of a Python executable.
+
+    Returns
+    -------
+        The paths, or ``None`` if the interpreter cannot be started, does not answer
+        within 30 seconds, or gives an answer that cannot be read. Never raises.
+    """
+    answer = _ask_interpreter(os.fspath(python))
+    return answer if isinstance(answer, InterpreterPaths) else None
+
+
+_PATHS_SNIPPET = """\
+import sys
+if sys.path[:1] == [""]:
+    del sys.path[0]
+import json, os, site, sysconfig
+paths = sysconfig.get_paths()
+found = [paths[key] for key in ("stdlib", "platstdlib") if key in paths]
+found += site.getsitepackages()
+if site.ENABLE_USER_SITE:
+    found.append(site.getusersitepackages())
+found += [os.path.realpath(each) for each in found]
+answer = {"search_path": sys.path, "installed": list(dict.fromkeys(found))}
+print(json.dumps(answer))
+"""
+"""The code that an interpreter runs to report its paths; standard library only.
+
+With ``-c`` the current directory is first on ``sys.path`` as the empty string, so it is
+removed before any module that a file there could replace is imported."""
+
+_ASK_TIMEOUT = 30
+"""How many seconds an interpreter has to report its paths."""
+
+_interpreters: dict[str, InterpreterPaths] = {}
+"""The paths that each interpreter reported, by its path; a failure is not kept."""
+
+
+def _ask_interpreter(python: str) -> InterpreterPaths | str:
+    """Return the paths that the interpreter at ``python`` reports, or why it gave none."""
+    known = _interpreters.get(python)
+    if known is not None:
+        return known
+    try:
+        answer = subprocess.run(
+            [python, "-c", _PATHS_SNIPPET],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_ASK_TIMEOUT,
+            check=True,
+        )
+        found = json.loads(answer.stdout)
+        search_path, installed = found["search_path"], found["installed"]
+        if not all(isinstance(each, str) for each in (*search_path, *installed)):
+            return "its answer holds a path that is not a string"
+        paths = InterpreterPaths(tuple(search_path), tuple(installed))
+    except subprocess.TimeoutExpired:
+        return f"no answer within {_ASK_TIMEOUT} s"
+    except subprocess.CalledProcessError as error:
+        tail = str(error.stderr or "").strip()[-300:]
+        return f"exit status {error.returncode}: {tail}" if tail else str(error)
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    _interpreters[python] = paths
+    return paths
+
 
 CONSTRUCTS: Mapping[_Kind, str] = {
     "process": "starts a process",
@@ -581,8 +712,11 @@ _plain_inits: set[str] = set()
 """The SHA-256 of each ``__init__.py`` content that mentions neither ``extend_path`` nor
 ``declare_namespace``."""
 
-_AnalysisKey = tuple[str, str | None, str | None, tuple[str, ...], str | None, int]
-"""A starting file, root as given and resolved, search path, module name and limit."""
+_AnalysisKey = tuple[
+    str, str | None, str | None, tuple[str, ...], str | None, int, tuple[str, ...]
+]
+"""A starting file, root as given and resolved, search path, module name, limit and the
+installed directories."""
 
 _analyses: dict[_AnalysisKey, _Analysis] = {}
 """The last established code part of each analysis key."""
@@ -600,8 +734,10 @@ class _Walk:
         given_root: str | None,
         search_path: Sequence[str],
         memo: _Memo,
+        installed: Sequence[str] = (),
     ) -> None:
         self.memo = memo
+        self.installed = tuple(installed)
         self.listings: dict[str, frozenset[str]] = {}
         self.environments: dict[str, bool] = {}
         site = _site_scan(tuple(search_path))
@@ -672,7 +808,7 @@ class _Walk:
 
     def _classify(self, path: str, lexical: bool = False) -> tuple[str, str]:
         """Return a file's kind and name, by the given roots too if ``lexical``."""
-        if _installed(path):
+        if _installed(path) or any(_within(path, each) for each in self.installed):
             return "installed", ""
         roots = self.lexical_roots if lexical else self.roots
         editable_roots = self.lexical_editable_roots if lexical else self.editable_roots

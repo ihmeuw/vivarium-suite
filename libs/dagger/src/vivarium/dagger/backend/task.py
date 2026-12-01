@@ -32,12 +32,17 @@ class Task:
     code_id: PNode | None = None
     """Node whose ``state()`` fingerprints the step's code. Omit it to default to an
     :class:`~vivarium.dagger.backend.nodes.AlwaysStaleNode`, which re-runs the step on
-    every build. A python step built by the frontend gets a
-    :class:`~vivarium.dagger.backend.code_identity.CodeIdentityNode`."""
+    every build. A python step built by the frontend, and a command step that names its
+    script, get a :class:`~vivarium.dagger.backend.code_identity.CodeIdentityNode`."""
     parameters: PNode | None = None
     """The step's parameters node (see
     :func:`~vivarium.dagger.backend.nodes.parameters_node`), or ``None`` for a task
     built without one, which then has no such dependency."""
+    compare_command: bool = True
+    """Whether a command-string ``run`` is a dependency of the step, so a change to its
+    text makes the step stale. A script step sets it to ``False``, because its command
+    holds absolute paths. ``False`` is safe only when the task's ``parameters`` node
+    holds the command's template; otherwise a changed command is not noticed."""
 
     def __post_init__(self) -> None:
         """Reject an empty name or a callable ``run`` with an env, and default an omitted

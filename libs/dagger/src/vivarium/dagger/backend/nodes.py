@@ -372,7 +372,8 @@ class ParametersNode:
     :func:`saved_name`), so the state is the same from another checkout and into another
     output root for files under the repository root or the output root. A file outside
     both roots is named by its absolute path. The state does not change when the content
-    of an input file changes.
+    of an input file changes. For a command step that names its script, the node also
+    holds the command template, the parameter values and ``env`` as written.
     """
 
     name: str
@@ -401,7 +402,13 @@ class ParametersNode:
 
 
 def parameters_node(
-    step: str, *, inputs: Mapping[str, str], outputs: Mapping[str, str]
+    step: str,
+    *,
+    inputs: Mapping[str, str],
+    outputs: Mapping[str, str],
+    template: str | None = None,
+    values: Mapping[str, str | int | float | bool | None] | None = None,
+    env: str | None = None,
 ) -> ParametersNode:
     """Return the parameters node of the step named ``step``.
 
@@ -415,14 +422,29 @@ def parameters_node(
         root is named by its absolute path, as in ``pytask.lock``.
     outputs
         The saved name of the file of each product, by output name, in the same form.
+    template
+        The command of a script step as its author wrote it, with its placeholders, or
+        ``None`` for any other step.
+    values
+        The value of each parameter of a script step, by name. Not used when
+        ``template`` is ``None``.
+    env
+        The environment of a script step as its author wrote it, not its resolved
+        prefix, which differs between machines. Not used when ``template`` is ``None``.
 
     Returns
     -------
         A node named ``"<step>::parameters"`` whose ``text`` is canonical JSON with the
         two keys ``"inputs"`` and ``"outputs"``: keys sorted at every level, no
         insignificant white space, ASCII only. Two calls whose mappings differ only in
-        key order give equal text.
+        key order give equal text. With a ``template``, the JSON also has the keys
+        ``"template"``, ``"values"`` and ``"env"``, and the values ``1``, ``1.0``,
+        ``True``, ``"1"`` and ``None`` give different text.
     """
-    content = {"inputs": dict(inputs), "outputs": dict(outputs)}
+    content: dict[str, Any] = {"inputs": dict(inputs), "outputs": dict(outputs)}
+    if template is not None:
+        content["env"] = env
+        content["template"] = template
+        content["values"] = dict(values or {})
     text = json.dumps(content, sort_keys=True, separators=(",", ":"))
     return ParametersNode(name=f"{step}::parameters", text=text)

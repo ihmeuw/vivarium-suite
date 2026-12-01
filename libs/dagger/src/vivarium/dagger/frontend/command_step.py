@@ -14,9 +14,12 @@ named ``{placeholder}``. With an ``env``,
 :func:`~vivarium.dagger.backend.build.run_command` puts that environment's ``bin``
 directories first on ``PATH`` for the whole command.
 
-The command, with every path in it, is hashed with the step, so a changed command marks
-the step stale. Code identity defaults to always-stale, so a command step re-runs on
-every build until its code identity starts at its script.
+A step that names its ``script`` can be skipped. Its code identity starts at the script,
+and its parameters node holds the command as written, the values of its ``parameters``
+and its ``env`` as written, so the step runs again when the code that the script
+imports, the template, a value or ``env`` changes. For any other command step the command, with every path in
+it, is hashed with the step, and the code identity is always stale, so the step runs on
+every build.
 """
 
 import difflib
@@ -29,10 +32,16 @@ from typing import Any
 
 from pytask import PathNode
 
+from vivarium.dagger.backend.build import SCRIPT_TOKEN as SCRIPT_TOKEN
+from vivarium.dagger.backend.code_identity import CodeIdentityNode
+from vivarium.dagger.backend.env import resolve_env_prefix
 from vivarium.dagger.backend.nodes import parameters_node, saved_names
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.frontend.notebook_step import _RESERVED_NAMES
+
+_VALUE_TYPES = (str, int, float, bool, type(None))
+"""The types a parameter value may have."""
 
 
 def command_step(
@@ -44,6 +53,9 @@ def command_step(
     env: str | None = None,
     resources: dict[str, Any] | None = None,
     name: str | None = None,
+    script: str | None = None,
+    parameters: Mapping[str, str | int | float | bool | None] | None = None,
+    repository_root: Path | None = None,
 ) -> Task:
     """Compile the shell ``command`` into one task wired through ``registry``.
 
@@ -81,12 +93,14 @@ def command_step(
         Maps placeholder names to the file keys the registry resolves to the producing
         step's node (or a declared root input). An input that the command does not name
         still orders the step after its producer and marks the step stale when its file
-        changes. To make an edit to a script that the command runs mark the step stale,
-        declare the script as a root input and pass it here.
+        changes.
     env
         The environment whose ``bin`` directories go first on ``PATH`` while the command
         runs: a conda env or venv name, or a path to its prefix. Resolved when the
-        pipeline is built or previewed, not here. ``None`` runs the command with the
+        pipeline is built or previewed, not here; a step with ``script`` also resolves
+        it when the step is added, and keeps the result for the process. An ``env`` that
+        does not resolve then is still accepted and is reported by the build; until it
+        resolves, the step's code part is not established. ``None`` runs the command with the
         ``PATH`` of the process that runs it. For a local run that is the ``dagger``
         process's ``PATH`` as it is. For a run through Jobmon it is the compute node's
         ``PATH`` with the ``bin`` directory of the environment ``dagger`` runs in put
@@ -98,6 +112,26 @@ def command_step(
     name
         The step's name, which becomes the task name. Defaults to the ``outputs`` key
         when ``outputs`` has one entry, and is required when it has more than one.
+    script
+        The Python script the command runs, as a path relative to ``repository_root``.
+        The command must name it with ``{__script__}``, which is replaced by the
+        script's absolute path. The script is not a file input: the step's code identity
+        starts at it, with the script's directory first on the search path, so the step
+        runs again when the code of the script or of a first-party file it imports
+        changes. With ``env``, the imports are followed on the search path of that
+        environment's ``python``. Only this script and the first-party modules it
+        imports are followed. Code that the command runs in any other way, such as a
+        second script named in the command, ``python -m`` or a shell pipeline, is not
+        followed, and an edit to it does not make the step run; give such a step no
+        ``script``, or make it a python step. ``None`` gives a step that runs on every
+        build.
+    parameters
+        Values for a step that names its ``script``, by placeholder name. Each
+        ``{name}`` in the command is replaced by ``str()`` of the value, quoted for the
+        shell. A changed value, a changed ``command`` text or a changed ``env`` makes
+        the step run again.
+    repository_root
+        The pipeline's repository root, which ``script`` is relative to.
 
     Returns
     -------
@@ -108,7 +142,11 @@ def command_step(
         root input) and whose outputs are the registry's nodes for the ``outputs`` keys,
         each keyed by its placeholder name; and whose resources are ``resources``, or
         ``{}`` when it is ``None``. Equal arguments give an identical command, whatever
-        the order of the mappings.
+        the order of the mappings. For a step that names its ``script``, the code
+        identity is a :class:`~vivarium.dagger.backend.code_identity.CodeIdentityNode`,
+        the parameters node also holds ``command``, ``parameters`` and ``env`` as
+        written, so a changed ``env`` makes the step run again, and ``compare_command``
+        is ``False``.
 
     Raises
     ------
@@ -123,8 +161,14 @@ def command_step(
         empty; ``outputs`` is empty; ``name`` is ``None`` and ``outputs`` has more than
         one entry; a name in ``inputs`` or ``outputs`` is not a valid Python identifier,
         is a Python keyword, is reserved (``__code_id__``, ``__command__``,
-        ``__executed__``, ``__notebook__``, ``__output__``, ``__parameters__``) or
-        appears in both; two ``outputs`` keys resolve to one path (the message names
+        ``__executed__``, ``__notebook__``, ``__output__``, ``__parameters__``,
+        ``__script__``) or appears in both; ``script`` is given and ``repository_root``
+        is ``None``, or ``script`` is an absolute path, leads outside the repository
+        root or is not an existing file; ``script`` is given and ``command`` does not
+        name ``{__script__}``, or the reverse; ``parameters`` is given without
+        ``script``; a parameter's name is reserved or is an input or output name, its
+        value is not a ``str``, ``int``, ``float``, ``bool`` or ``None``, or ``command``
+        does not name it; two ``outputs`` keys resolve to one path (the message names
         both); an input and an output are one file, by key or by resolved path (the
         message names both, with their keys); a placeholder in ``command`` is not exactly
         an input or output name, as for an unknown name, ``{}``, ``{0}``, a conversion, a
@@ -157,7 +201,22 @@ def command_step(
     input_keys: dict[str, FileKey] = dict(inputs or {})
     output_keys: dict[str, FileKey] = dict(outputs)
     _check_names(task_name, input_keys, output_keys)
-    segments = _parse_command(task_name, command, sorted({*input_keys, *output_keys}))
+    values = dict(parameters or {})
+    _check_parameters(task_name, values, {*input_keys, *output_keys}, script)
+    root = None if repository_root is None else repository_root.resolve()
+    script_path = _script_path(task_name, script, root)
+    names = {*input_keys, *output_keys, *values}
+    if script_path is not None:
+        names.add(SCRIPT_TOKEN)
+    segments = _parse_command(task_name, command, sorted(names))
+    used = {field for _, field in segments}
+    required = names.difference(input_keys, output_keys)
+    unnamed = sorted(name for name in required if name not in used)
+    if unnamed:
+        raise ValueError(
+            f"Step {task_name!r}: the command does not name {_quoted(unnamed)}; the "
+            "command of a step with a script must name {__script__} and each parameter."
+        )
     _check_shared_keys(task_name, input_keys, output_keys)
 
     try:
@@ -175,21 +234,106 @@ def command_step(
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
 
-    paths = {param: Path(str(node.path)) for param, node in dependencies.items()}
-    paths.update(output_paths)
-    # TODO(MIC-7858): a command step that names its script gets a code identity that
-    # starts at the script; until then code_id defaults to always-stale.
+    texts: dict[str, object] = {
+        param: Path(str(node.path)) for param, node in dependencies.items()
+    }
+    texts.update(output_paths)
+    texts.update(values)
+    code_id: CodeIdentityNode | None = None
+    if script_path is not None:
+        texts[SCRIPT_TOKEN] = script_path
+        python = None if env is None else _env_python(env)
+        code_id = CodeIdentityNode(
+            name=f"{task_name}::code",
+            start=script_path,
+            repository_root=root,
+            search_first=script_path.parent,
+            interpreter=python if isinstance(python, Path) else None,
+            interpreter_unknown=python if isinstance(python, str) else None,
+        )
     return Task(
         name=task_name,
-        run=_shell_command(segments, paths, output_paths.values()),
+        run=_shell_command(segments, texts, output_paths.values()),
         inputs=dependencies,
         outputs=nodes,
         resources={} if resources is None else resources,
         env=env,
+        code_id=code_id,
         parameters=parameters_node(
-            task_name, inputs=saved_names(dependencies), outputs=saved_names(nodes)
+            task_name,
+            inputs=saved_names(dependencies),
+            outputs=saved_names(nodes),
+            template=None if script_path is None else command,
+            values=values,
+            env=env,
         ),
+        compare_command=script_path is None,
     )
+
+
+def _check_parameters(
+    task_name: str, values: Mapping[str, object], taken: set[str], script: str | None
+) -> None:
+    """Reject parameters without a script, and a parameter with a bad name or value."""
+    if values and script is None:
+        raise ValueError(
+            f"Step {task_name!r}: parameters= is given without script=; only a step that "
+            "names its script takes parameters."
+        )
+    for name, value in values.items():
+        if name in _RESERVED_NAMES:
+            raise _reserved_name(task_name, name, "parameters")
+        if name in taken:
+            raise ValueError(
+                f"Step {task_name!r}: parameter {name!r} is also the name of an input or "
+                "output; a name may appear in only one of inputs, outputs and parameters."
+            )
+        if type(value) not in _VALUE_TYPES:
+            raise ValueError(
+                f"Step {task_name!r}: parameter {name!r} has a value of type "
+                f"{type(value).__name__}; a parameter value must be a str, int, float, "
+                "bool or None."
+            )
+
+
+def _script_path(task_name: str, script: str | None, root: Path | None) -> Path | None:
+    """Return the resolved path of ``script`` under ``root``, or None with no script."""
+    if script is None:
+        return None
+    prefix = f"Step {task_name!r}: script {script!r}"
+    if root is None:
+        raise ValueError(
+            f"{prefix} is a path relative to the repository root, and the pipeline "
+            "declares no repository_root."
+        )
+    if Path(script).is_absolute():
+        raise ValueError(
+            f"{prefix} is an absolute path; give the path relative to the repository "
+            f"root {str(root)!r}."
+        )
+    path = (root / script).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError(f"{prefix} leads outside the repository root {str(root)!r}.")
+    if not path.is_file():
+        raise ValueError(f"{prefix} does not exist: there is no file at {str(path)!r}.")
+    return path
+
+
+_env_pythons: dict[str, Path] = {}
+"""The ``python`` of each environment that resolved, by the env as written."""
+
+
+def _env_python(env: str) -> Path | str:
+    """Return the ``python`` of ``env``, or the resolver's message if it does not resolve."""
+    known = _env_pythons.get(env)
+    if known is None:
+        try:
+            known = Path(resolve_env_prefix(env)) / "bin" / "python"
+        except RuntimeError as error:
+            # The build reports the env; here it only makes the code part not established.
+            return str(error)
+        _env_pythons[env] = known
+    return known
 
 
 def _no_output(prefix: str) -> str:
@@ -316,6 +460,11 @@ def _placeholder_text(field: str, spec: str | None, conversion: str | None) -> s
 
 def _placeholder_error(step: str, written: str, field: str, names: Sequence[str]) -> str:
     """Return the message for a placeholder that is not exactly a valid name."""
+    if written == f"{{{SCRIPT_TOKEN}}}":
+        return (
+            f"Step {step!r}: the command names {written}, but the step names no script; "
+            "pass script= with the script's path relative to the repository root."
+        )
     if field.isidentifier() and written == f"{{{field}}}":
         problem = f"names {written}, which is not an input or output of the step"
     else:
@@ -382,12 +531,12 @@ def _same_file_message(task_name: str, pairs: Iterable[str]) -> str:
 
 def _shell_command(
     segments: Iterable[tuple[str, str | None]],
-    paths: Mapping[str, Path],
+    texts: Mapping[str, object],
     outputs: Iterable[Path],
 ) -> str:
     """Return the command that makes the output directories, then runs the author's."""
     body = "".join(
-        literal + ("" if field is None else shlex.quote(str(paths[field])))
+        literal + ("" if field is None else shlex.quote(str(texts[field])))
         for literal, field in segments
     )
     directories = sorted({str(path.parent) for path in outputs})
