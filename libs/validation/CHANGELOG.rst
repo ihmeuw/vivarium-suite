@@ -1,3 +1,9 @@
+**0.6.1 - 12/01/26**
+
+- Match age groups whose bounds are stored at different precisions when formatting a
+  DataFrame to a target age schema, instead of dropping their rows
+- Ignore overlaps within the age tolerance when rebinning age groups
+
 **0.6.0 - 11/17/26**
 
 - Require ``vivarium-dependencies>=2.0.0``, which raises the floors of this library's

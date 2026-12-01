@@ -99,6 +99,7 @@ def test_age_group_from_range() -> None:
         ("0_to_10_years", (0, 10), 1.0),
         ("3_to_8_years", (3, 8), 2 / 5),
         ("6_to_10_years", (6, 10), 0.0),
+        ("sliver_overlap", (5 - 5e-9, 10), 0.0),
     ],
 )
 def test_age_group_fraction_contained_by(
@@ -109,6 +110,22 @@ def test_age_group_fraction_contained_by(
 
     other_group = AgeGroup(group_name, *group_ages)
     assert group.fraction_contained_by(other_group) == fraction
+
+
+def test_age_group_matching() -> None:
+    """Test that a group is replaced by an equal group from a schema when one exists."""
+    schema = AgeSchema.from_tuples(
+        [
+            ("Early Neonatal", 0.0, round(7 / DAYS_PER_YEAR, 8)),
+            ("Late Neonatal", round(7 / DAYS_PER_YEAR, 8), round(28 / DAYS_PER_YEAR, 8)),
+        ]
+    )
+    early_neonatal = AgeGroup.from_string("early_neonatal")
+    unmatched = AgeGroup("1_to_2", 1, 2)
+
+    assert early_neonatal.matching(schema) is schema[0]
+    assert unmatched.matching(schema) is unmatched
+    assert early_neonatal.matching(None) is early_neonatal
 
 
 def check_example_age_schema(age_schema: AgeSchema) -> None:
@@ -632,3 +649,92 @@ def test_age_schema_from_df_with_target_missing_age_group() -> None:
     start = 28.0 / DAYS_PER_YEAR
     expected_names = {"Early Neonatal", "Late Neonatal", f"{start}_to_0.5"}
     assert set([group.name for group in source_schema.age_groups]) == expected_names
+
+
+def _neonatal_age_bins_at_gbd_precision() -> AgeSchema:
+    """Return a neonatal target schema with bounds rounded to 8 decimal places."""
+    seven_days, twenty_eight_days = round(7 / DAYS_PER_YEAR, 8), round(28 / DAYS_PER_YEAR, 8)
+    return AgeSchema.from_tuples(
+        [
+            ("Early Neonatal", 0.0, seven_days),
+            ("Late Neonatal", seven_days, twenty_eight_days),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "age_levels, age_keys",
+    [
+        (
+            [INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END],
+            [
+                (0.0, 7 / DAYS_PER_YEAR),
+                (7 / DAYS_PER_YEAR, 28 / DAYS_PER_YEAR),
+            ],
+        ),
+        (
+            [INPUT_DATA_INDEX_NAMES.AGE_GROUP],
+            [("early_neonatal",), ("late_neonatal",)],
+        ),
+        (
+            [
+                INPUT_DATA_INDEX_NAMES.AGE_GROUP,
+                INPUT_DATA_INDEX_NAMES.AGE_START,
+                INPUT_DATA_INDEX_NAMES.AGE_END,
+            ],
+            [
+                ("early_neonatal", 0.0, 7 / DAYS_PER_YEAR),
+                ("late_neonatal", 7 / DAYS_PER_YEAR, 28 / DAYS_PER_YEAR),
+            ],
+        ),
+    ],
+    ids=["age_range", "age_group", "age_group_and_range"],
+)
+def test_format_dataframe_with_different_precision(
+    age_levels: list[str], age_keys: list[tuple[str | float, ...]]
+) -> None:
+    """Test that no rows are lost when the data's age bounds are more precise than the target's."""
+    target_schema = _neonatal_age_bins_at_gbd_precision()
+    df = pd.DataFrame(
+        {"value": [1.0, 2.0]},
+        index=pd.MultiIndex.from_tuples(
+            [("cause", "disease", *key) for key in age_keys],
+            names=["measure", "entity", *age_levels],
+        ),
+    )
+    expected = pd.DataFrame(
+        {"value": [1.0, 2.0]},
+        index=pd.MultiIndex.from_tuples(
+            [
+                ("cause", "disease", "Early Neonatal"),
+                ("cause", "disease", "Late Neonatal"),
+            ],
+            names=["measure", "entity", INPUT_DATA_INDEX_NAMES.AGE_GROUP],
+        ),
+    )
+
+    pd.testing.assert_frame_equal(_format_dataframe(target_schema, df), expected)
+
+
+def test_format_dataframe_rebin_ignores_sliver_overlap() -> None:
+    """Test that a source bound just past a target bound sends no data to the next target group."""
+    target_schema = AgeSchema.from_tuples([("a", 0, 1), ("b", 1, 2), ("c", 2, 3)])
+    # The source ends within AGE_TOLERANCE past the start of group c, so it has no data for c.
+    df = pd.DataFrame(
+        {"value": [4.0]},
+        index=pd.MultiIndex.from_tuples(
+            [("cause", "disease", 0.0, 2 + 5e-9)],
+            names=[
+                "measure",
+                "entity",
+                INPUT_DATA_INDEX_NAMES.AGE_START,
+                INPUT_DATA_INDEX_NAMES.AGE_END,
+            ],
+        ),
+    )
+
+    formatted = _format_dataframe(target_schema, df)["value"].droplevel(["measure", "entity"])
+
+    assert formatted["a"] == pytest.approx(2.0)
+    assert formatted["b"] == pytest.approx(2.0)
+    assert np.isnan(formatted["c"])
