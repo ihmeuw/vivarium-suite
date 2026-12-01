@@ -738,3 +738,22 @@ def test_format_dataframe_rebin_ignores_sliver_overlap() -> None:
     assert formatted["a"] == pytest.approx(2.0)
     assert formatted["b"] == pytest.approx(2.0)
     assert np.isnan(formatted["c"])
+
+
+def test_format_dataframe_nan_age_bounds_raise_value_error() -> None:
+    """Test that NaN age bounds raise the ValueError that format_dataframe_from_age_bin_df catches."""
+    target_schema = AgeSchema.from_tuples([("a", 0, 1), ("b", 1, 2)])
+    df = pd.DataFrame(
+        {"value": [1.0, 2.0]},
+        index=pd.MultiIndex.from_tuples(
+            [("cause", 0.0, 1.0), ("cause", np.nan, np.nan)],
+            names=[
+                "measure",
+                INPUT_DATA_INDEX_NAMES.AGE_START,
+                INPUT_DATA_INDEX_NAMES.AGE_END,
+            ],
+        ),
+    )
+
+    with pytest.raises(ValueError):
+        _format_dataframe(target_schema, df)
