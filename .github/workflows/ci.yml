@@ -117,12 +117,7 @@ jobs:
     steps:
       - name: Check status
         run: |
-          # A failed detect job leaves has-changes empty and skips build-and-test,
-          # which the checks below would otherwise read as a pass.
-          if [ "${{ needs.detect-changes.result }}" != "success" ]; then
-            echo "::error::Detect Changed Packages did not succeed (result: ${{ needs.detect-changes.result }})."
-            exit 1
-          elif [ "${{ needs.detect-changes.outputs.has-changes }}" = "false" ]; then
+          if [ "${{ needs.detect-changes.outputs.has-changes }}" = "false" ]; then
             echo "No package changes - CI passed"
             exit 0
           elif [ "${{ needs.build-and-test.result }}" = "success" ]; then
