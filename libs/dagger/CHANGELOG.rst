@@ -17,6 +17,10 @@
   runs when an output is; a preview shows "is missing" or "cannot be read"
 - Re-run a step when its arguments exchange files, an input is added or removed, or a
   product is renamed; every step runs once after this upgrade
+- Let a command step name its script with ``script=`` and ``{__script__}``, and its
+  values with ``parameters=``, so a build can skip the step when the script's code, the
+  command as written and the values are unchanged; only the named script and the
+  first-party modules it imports are followed, not other code that the command runs
 
 **0.1.0 - 11/04/26**
 

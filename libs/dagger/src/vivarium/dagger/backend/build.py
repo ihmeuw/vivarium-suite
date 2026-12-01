@@ -29,6 +29,10 @@ COMMAND_KEY = "__command__"
 PARAMETERS_KEY = "__parameters__"
 """The reserved dependency name under which a task's parameters node is attached."""
 
+SCRIPT_TOKEN = "__script__"
+"""The reserved placeholder that names a script step's script in its command template.
+It is refused as the name of an input, an output or a parameter."""
+
 TASK_KEY = "task"
 """Key under which a pytask task's attributes hold its shared-representation task."""
 
@@ -151,7 +155,8 @@ def to_pytask_task(task: Task) -> pytask.TaskWithoutPath:
 
     The pytask task depends on ``task.inputs``, on ``task.code_id`` under ``CODE_ID_KEY``,
     on ``task.parameters``, when it is not ``None``, under ``PARAMETERS_KEY``, and on a
-    command-string ``run`` under ``COMMAND_KEY``. It produces ``task.outputs``
+    command-string ``run`` under ``COMMAND_KEY`` unless ``task.compare_command`` is
+    ``False``. It produces ``task.outputs``
     and keeps ``task`` in its attributes under ``TASK_KEY``. Running it calls a callable
     ``run`` with each loaded input and output by name, or runs a command-string ``run``
     through :func:`run_command` under the task's ``env``. A ``SystemExit`` from either
@@ -169,13 +174,13 @@ def to_pytask_task(task: Task) -> pytask.TaskWithoutPath:
     Raises
     ------
     ValueError
-        If an input or output is named ``CODE_ID_KEY``, ``COMMAND_KEY`` or
-        ``PARAMETERS_KEY``, an output is named ``"return"``, an input and an output share
+        If an input or output is named ``CODE_ID_KEY``, ``COMMAND_KEY``,
+        ``PARAMETERS_KEY`` or ``SCRIPT_TOKEN``, an output is named ``"return"``, an input and an output share
         a name, or a callable ``run`` has an output name that is not a valid parameter
         name. The message starts with ``Step '<name>':``.
     """
     for side, names in (("input", task.inputs), ("output", task.outputs)):
-        for key in (CODE_ID_KEY, COMMAND_KEY, PARAMETERS_KEY):
+        for key in (CODE_ID_KEY, COMMAND_KEY, PARAMETERS_KEY, SCRIPT_TOKEN):
             if key in names:
                 raise ValueError(f"Step {task.name!r}: {side} name {key!r} is reserved.")
     if "return" in task.outputs:
@@ -211,7 +216,7 @@ def to_pytask_task(task: Task) -> pytask.TaskWithoutPath:
     depends_on: dict[str, pytask.PNode] = {**task.inputs, CODE_ID_KEY: task.code_id}
     if task.parameters is not None:
         depends_on[PARAMETERS_KEY] = task.parameters
-    if isinstance(task.run, str):
+    if isinstance(task.run, str) and task.compare_command:
         depends_on[COMMAND_KEY] = pytask.PythonNode(
             name=f"{task.name}::{COMMAND_KEY}",
             value=task.run,

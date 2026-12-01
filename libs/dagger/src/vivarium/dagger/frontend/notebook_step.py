@@ -56,6 +56,7 @@ from vivarium.dagger.backend.build import (
     CODE_ID_KEY,
     COMMAND_KEY,
     PARAMETERS_KEY,
+    SCRIPT_TOKEN,
     describe_exit,
 )
 from vivarium.dagger.backend.code_hash import PARAMETERS_TAG, cell_source
@@ -89,6 +90,7 @@ _RESERVED_NAMES = frozenset(
         CODE_ID_KEY,
         COMMAND_KEY,
         PARAMETERS_KEY,
+        SCRIPT_TOKEN,
     }
 )
 """Names no step input, output or notebook parameter may take, because a task or the
@@ -173,7 +175,8 @@ def notebook_step(
         If ``name`` or ``env`` is empty; a parameter name in ``inputs``, ``outputs`` or
         ``parameters`` is not a valid Python identifier, is a keyword, appears in more
         than one of the three, or is reserved (``__notebook__``, ``__executed__``,
-        ``__output__``, ``__code_id__``, ``__command__``, ``__parameters__``); a parameter
+        ``__output__``, ``__code_id__``, ``__command__``, ``__parameters__``,
+        ``__script__``); a parameter
         value is not a ``str``, a real number, a ``bool`` or ``None`` (the message says to
         pass files through ``inputs`` and to convert a numpy ``bool_`` with ``bool()``);
         ``notebook`` does not end in ``.ipynb`` or does not exist; ``executed`` does not

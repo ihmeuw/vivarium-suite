@@ -29,7 +29,7 @@ from vivarium.dagger.backend.wiring import FileRegistry
 from vivarium.dagger.cli import dagger
 from vivarium.dagger.frontend import cli as frontend_cli
 from vivarium.dagger.frontend import load_pipeline
-from vivarium.dagger.frontend.builder import _PipelineSnapshot
+from vivarium.dagger.frontend.builder import _PipelineSnapshot, freeze
 from vivarium.dagger.frontend.execution import _preview, _run
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.harness import FakeJobmon, Perturbed
@@ -2483,17 +2483,17 @@ def test_the_command_example_previews_every_step_before_its_first_run(tmp_path: 
 
 
 def test_editing_the_command_example_script_makes_preview_name_it(tmp_path: Path) -> None:
-    """With the copy's pipeline loaded by load_pipeline and frozen with a stable code identity on each step, after a successful _run() an edit to the copied select_adults.py makes _preview() report that adults would run with "file 'select_adults.py'" among its reasons."""
-    pipeline = stable_snapshot(load_pipeline(str(_copy_command_example(tmp_path))))
+    """With the copy's pipeline loaded by load_pipeline and frozen, after a successful _run() a code edit to the copied select_adults.py makes _preview() report that adults would run with "code of 'adults'" among its reasons."""
+    pipeline = freeze(load_pipeline(str(_copy_command_example(tmp_path))))
     assert _run(pipeline) == dict.fromkeys(_EXAMPLE_STEPS, TaskOutcome.SUCCESS)
 
-    with Perturbed(tmp_path / "select_adults.py", b"\n# An edit.\n"):
+    with Perturbed(tmp_path / "select_adults.py", b"\nEDITED = True\n"):
         plan = {step.name: step for step in _preview(pipeline)}
 
     adults = plan["adults"]
     assert adults.would_run
     nodes = [reason.node for reason in adults.reasons]
-    assert "file 'select_adults.py'" in nodes, adults.reasons
+    assert "code of 'adults'" in nodes, adults.reasons
 
 
 # The several outputs example (MIC-7827)

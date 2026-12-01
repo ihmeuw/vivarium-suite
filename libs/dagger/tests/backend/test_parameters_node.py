@@ -12,7 +12,13 @@ import pytest
 from pytask import PNode, TaskOutcome
 
 from tests.backend.file_helpers import run_child
-from vivarium.dagger.backend.build import PARAMETERS_KEY, build, outcomes, to_pytask_task
+from vivarium.dagger.backend.build import (
+    PARAMETERS_KEY,
+    SCRIPT_TOKEN,
+    build,
+    outcomes,
+    to_pytask_task,
+)
 from vivarium.dagger.backend.nodes import (
     AlwaysStaleNode,
     ParametersNode,
@@ -172,15 +178,14 @@ def test_a_task_without_parameters_builds_and_has_no_such_dependency(tmp_path: P
     assert held == [node]
 
 
+@pytest.mark.parametrize("name", [PARAMETERS_KEY, SCRIPT_TOKEN])
 @pytest.mark.parametrize("side", ["inputs", "outputs"])
 def test_the_reserved_name_is_refused_as_an_input_or_output(
-    tmp_path: Path, side: str
+    tmp_path: Path, side: str, name: str
 ) -> None:
-    """to_pytask_task raises ValueError for a task with an input or an output named PARAMETERS_KEY, as it does for the other reserved names."""
-    reserved = {PARAMETERS_KEY: file_node(tmp_path / "reserved.txt")}
+    """to_pytask_task raises ValueError for a task with an input or an output named PARAMETERS_KEY or SCRIPT_TOKEN, as it does for the other reserved names."""
+    reserved = {name: file_node(tmp_path / "reserved.txt")}
     task = _task("clean_data", tmp_path / "out.txt", **{side: reserved})
 
-    with pytest.raises(
-        ValueError, match=rf"^Step 'clean_data': .*{re.escape(PARAMETERS_KEY)}"
-    ):
+    with pytest.raises(ValueError, match=rf"^Step 'clean_data': .*{re.escape(name)}"):
         to_pytask_task(task)

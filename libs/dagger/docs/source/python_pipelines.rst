@@ -349,8 +349,8 @@ If the ``dagger`` process is killed outright, the steps that it had already reco
 recorded. A step that finished in the last few seconds before the kill was not recorded
 and runs again. The next run skips a recorded step only when it is current. A Python
 step whose code cannot be placed or followed (see `What a Python step's code is`_), and
-every command, notebook and simulation step, is stale on every build, so it runs again as
-well.
+every notebook and simulation step, and every command step without a script, is stale on
+every build, so it runs again as well.
 
 Simulation steps
 ----------------
@@ -563,8 +563,8 @@ build.
 A step with one output is named after its key by default. A step with more than one
 output has no default name, so pass ``name=``. An output name must be a valid Python
 identifier, must not be a Python keyword or one of the reserved names ``__code_id__``,
-``__command__``, ``__executed__``, ``__notebook__``, ``__output__`` and
-``__parameters__``, and must not be the name of one of the step's inputs. These rules,
+``__command__``, ``__executed__``, ``__notebook__``, ``__output__``,
+``__parameters__`` and ``__script__``, and must not be the name of one of the step's inputs. These rules,
 and the rules for each key, are checked when the step is added, before any of its keys
 is registered.
 
@@ -611,10 +611,11 @@ replaced by the absolute path of the input or output of that name, quoted for th
 shell, so do not put quotes around a placeholder. The placeholders follow Python's
 :meth:`str.format`, so a literal brace in the command must be doubled: write the shell
 variable ``${VAR}`` as ``${{VAR}}``, and the ``awk`` program ``'{print $1}'`` as
-``'{{print $1}}'``. A placeholder that is not an input or output name is refused when
-the definition is loaded, with the valid names and, when one is close, the closest one.
-The command does not have to use every name. An input that it does not name still runs
-the step after the input's producer and makes the step stale when the input changes.
+``'{{print $1}}'``. A placeholder that is not an input or output name, a parameter name
+or ``{__script__}`` (see below) is refused when the definition is loaded, with the valid
+names and, when one is close, the closest one. The command does not have to use every
+input and output name. An input that it does not name still runs the step after the
+input's producer and makes the step stale when the input changes.
 
 The command runs under ``/bin/sh``, not bash, both with ``--local`` and on a compute
 node. On Ubuntu that is dash. Use POSIX sh syntax only: bash forms such as ``[[ ]]``,
@@ -634,12 +635,57 @@ environment ``dagger`` runs in put first, so that the command finds that environ
 ``python`` before the node's. Name the environment whenever the command needs a tool
 from a particular one, so that both kinds of run find the same tool.
 
-The command, with its paths, is part of the step's state, so a changed command makes
-the step stale. A change to a script that the command runs does not, unless the script
-is an input. Declare the script as a root input and pass it through a placeholder, as
-the example does with ``{script}``. A command step re-runs on every build for now,
-because its code identity does not yet start at its script; these rules apply once it
-does.
+When the command runs a Python script, name the script with ``script=``, as a path
+relative to the pipeline's ``repository_root``. The command must then contain
+``{__script__}``, which ``dagger`` replaces with the script's absolute path; a step with
+``script=`` whose command does not contain it is refused.
+The script is not an input, so do not declare it as a root input. ``__script__`` cannot
+be the name of an input, an output or a parameter.
+
+``parameters=`` gives a step that has a script its other values. Each one is a string,
+an integer, a float, a boolean or ``None``, and replaces the ``{name}`` of its name in
+the command, quoted for the shell. A value is written with ``str()``, so ``None``,
+``True`` and ``False`` appear as those words, and an empty string as an empty argument:
+
+.. code-block:: python
+
+   pipeline.add_command_step(
+       "python {__script__} {draws} {fit} --location {location} --knots {knots}",
+       script="scripts/fit_model.py",
+       inputs={"draws": "draws"},
+       outputs={"fit": "fit"},
+       parameters={"location": "Kenya", "knots": 5},
+   )
+
+The command must name every parameter, and a parameter cannot have the name of an input
+or an output.
+
+A step that names its script can be skipped. ``dagger`` follows the script's imports as
+it follows those of a Python step's function, with the script's own directory first on
+the search path. The step runs again when one of these changes:
+
+- the code of the script, or of a first-party file that it imports;
+- the command as you wrote it, with its placeholders;
+- the value of a parameter;
+- ``env``, as you wrote it;
+- an input file, or which file an input or an output is.
+
+A changed comment in the script does not make the step run again, and neither does
+another checkout path or output root. When the step has an ``env``, ``dagger`` asks that
+environment's ``python`` for its search path and follows the imports there. If that
+``python`` cannot be started, or the script holds one of
+:ref:`the constructs <constructs>` that ``dagger`` cannot follow, such as a process
+start, the step runs on every build and the preview gives the cause. A changed package
+in the step's environment does not make the step run again.
+
+``dagger`` follows only the named script and the first-party modules that it imports.
+Code that the command runs in any other way, such as a second script named in the
+command, ``python -m`` or a shell pipeline, is not followed, and an edit to it does not
+make the step run. Give such a step no ``script=``, so that it runs on every build, or
+make it a Python step.
+
+A command step with no script runs on every build, because ``dagger`` cannot tell
+whether the code that it runs changed.
 
 Before the command runs, ``dagger`` creates the directory of each output. Outputs from
 an earlier run are not removed first, so the command must write every output on every
