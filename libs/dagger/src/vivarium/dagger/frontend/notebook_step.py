@@ -51,6 +51,7 @@ import keyword
 import numbers
 import shlex
 import subprocess
+import sys
 import warnings
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -101,7 +102,7 @@ def notebook_step(
     *,
     executed: FileKey,
     registry: FileRegistry,
-    env: str,
+    env: str | None = None,
     inputs: Mapping[str, FileKey] | None = None,
     outputs: Mapping[str, FileKey] | None = None,
     parameters: Mapping[str, NotebookParameter] | None = None,
@@ -124,8 +125,8 @@ def notebook_step(
     env
         The environment the notebook runs in: a conda env or venv name, or a path to its
         prefix. It must have ``papermill`` and ``ipykernel`` installed. Resolved when the
-        pipeline is built or previewed, not here. Pass ``sys.prefix`` to run the notebook
-        in the pipeline's own environment.
+        pipeline is built or previewed, not here. ``None`` is the pipeline's own
+        environment, ``sys.prefix``.
     inputs
         Maps notebook parameter names to the file keys the registry resolves to the
         producing step's node (or a declared root input). Each input's resolved path
@@ -150,7 +151,7 @@ def notebook_step(
     Returns
     -------
         One :class:`~vivarium.dagger.backend.task.Task` whose ``run`` is the papermill
-        command, whose ``env`` is ``env``, whose inputs are the source notebook's file node
+        command, whose ``env`` is ``env`` or, for ``None``, ``sys.prefix``, whose inputs are the source notebook's file node
         and each input's resolved node (the producing step's own node for a produced key,
         or a node at the file's path for a root input), and whose outputs are the
         registry's nodes for ``executed`` and for each ``outputs`` key. Its inputs and
@@ -173,7 +174,7 @@ def notebook_step(
         step registers nothing. The same key claimed by two steps is left for the build
         to reject.
     ValueError
-        If ``name`` or ``env`` is empty; a parameter name in ``inputs``, ``outputs`` or
+        If ``name`` is empty or ``env`` is an empty string; a parameter name in ``inputs``, ``outputs`` or
         ``parameters`` is not a valid Python identifier, is a keyword, appears in more
         than one of the three, or is reserved (``__notebook__``, ``__executed__``,
         ``__output__``, ``__code_id__``, ``__command__``); a parameter value is not a
@@ -203,8 +204,12 @@ def notebook_step(
         raise ValueError(
             f"notebook_step: name must be a non-empty string, got {task_name!r}."
         )
+    if env is None:
+        env = sys.prefix
     if not env:
-        raise ValueError(f"Step {task_name!r}: env must be a non-empty string, got {env!r}.")
+        raise ValueError(
+            f"Step {task_name!r}: env must be a non-empty string or None, got {env!r}."
+        )
     input_keys: dict[str, FileKey] = dict(inputs or {})
     output_keys: dict[str, FileKey] = dict(outputs or {})
     scalars: dict[str, NotebookParameter] = dict(parameters or {})

@@ -277,7 +277,7 @@ class Pipeline:
         notebook: Path | str,
         *,
         executed: FileKey,
-        env: str,
+        env: str | None = None,
         inputs: Mapping[str, FileKey] | None = None,
         outputs: Mapping[str, FileKey] | None = None,
         parameters: Mapping[str, NotebookParameter] | None = None,
@@ -305,7 +305,8 @@ class Pipeline:
             output of the step.
         env
             The environment the notebook runs in: a conda env or venv name, or a path to
-            its prefix. It must have ``papermill`` and ``ipykernel`` installed.
+            its prefix. It must have ``papermill`` and ``ipykernel`` installed. ``None``
+            is the pipeline's own environment.
         inputs
             Maps notebook parameter names to the file keys of outputs of steps
             already added, or of root inputs. Each reaches the notebook as its path, as
@@ -434,8 +435,8 @@ class Pipeline:
         spec: Path | str,
         branches: Path | str,
         outputs: FileKey,
-        env: str,
         options: Mapping[str, str | int | float | bool],
+        env: str | None = None,
         artifact: FileKey | None = None,
         resources: dict[str, Any] | None = None,
         name: str | None = None,
@@ -462,7 +463,7 @@ class Pipeline:
         env
             The environment psimulate runs in: a conda env or venv name, or a path to
             its prefix. It must have ``vivarium-psimulate`` installed with its
-            ``cluster`` extra.
+            ``cluster`` extra. ``None`` is the pipeline's own environment.
         options
             The options of ``psimulate run``, keyed by long option name with ``_`` for
             ``-``, such as ``peak_memory``. ``project`` is required.

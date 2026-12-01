@@ -658,7 +658,7 @@ def converged(tmp_path_factory: pytest.TempPathFactory) -> _Converged:
 def test_notebook_step_returns_one_command_task_under_the_declared_env(
     tmp_path: Path,
 ) -> None:
-    """notebook_step returns one Task whose run is a str, whose env is the declared env, and whose resources are carried (empty when omitted)."""
+    """notebook_step returns one Task whose run is a str, whose env is the declared env, or sys.prefix when omitted, and whose resources are carried (empty when omitted)."""
     registry, source = _registry(tmp_path), _source(tmp_path)
     resources: dict[str, Any] = {"cores": 2, "memory": "4G", "runtime": "1h"}
 
@@ -670,12 +670,14 @@ def test_notebook_step_returns_one_command_task_under_the_declared_env(
         resources=resources,
     )
     bare = notebook_step(source, executed="executed/bare.ipynb", registry=registry, env=_ENV)
+    default = notebook_step(source, executed="executed/default.ipynb", registry=registry)
 
     assert isinstance(task, Task)
     assert isinstance(task.run, str)
     assert task.env == _ENV
     assert task.resources == resources
     assert bare.resources == {}
+    assert default.env == sys.prefix
 
 
 def test_name_defaults_to_the_executed_key_and_can_be_overridden(tmp_path: Path) -> None:

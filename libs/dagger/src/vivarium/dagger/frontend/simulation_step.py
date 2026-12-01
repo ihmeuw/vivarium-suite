@@ -29,6 +29,7 @@ import difflib
 import hashlib
 import shlex
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -103,8 +104,8 @@ def simulation_step(
     branches: Path | str,
     outputs: FileKey,
     registry: FileRegistry,
-    env: str,
     options: Mapping[str, str | int | float | bool],
+    env: str | None = None,
     artifact: FileKey | None = None,
     resources: dict[str, Any] | None = None,
     name: str | None = None,
@@ -154,8 +155,8 @@ def simulation_step(
     env
         The environment psimulate runs in: a conda env or venv name, or a path to its
         prefix. It must have ``vivarium-psimulate`` installed with its ``cluster`` extra.
-        Resolved when the pipeline is built or previewed, not here. Pass ``sys.prefix``
-        to run psimulate in the pipeline's own environment.
+        Resolved when the pipeline is built or previewed, not here. ``None`` is the
+        pipeline's own environment, ``sys.prefix``.
     options
         The options of ``psimulate run``, keyed by long option name with ``_`` for
         ``-``, such as ``peak_memory`` for ``--peak-memory``. ``project`` is required.
@@ -182,7 +183,7 @@ def simulation_step(
     Returns
     -------
         One :class:`~vivarium.dagger.backend.task.Task` whose ``run`` is the command,
-        whose ``env`` is ``env``, whose ``resources`` are ``resources`` or ``{}``, whose
+        whose ``env`` is ``env`` or, for ``None``, ``sys.prefix``, whose ``resources`` are ``resources`` or ``{}``, whose
         inputs are the file nodes of ``spec`` under ``"__spec__"`` and of ``branches``
         under ``"__branches__"`` and, when ``artifact`` is given, the node the registry
         resolves it to under ``"__artifact__"``, and whose one output, under
@@ -208,7 +209,7 @@ def simulation_step(
         non-empty string, got ''.`` Also raised before anything is registered, with a
         message that starts with ``Step '<name>':``, if:
 
-        - ``env`` is empty, or ``outputs`` is empty or ends in ``/``;
+        - ``env`` is an empty string, or ``outputs`` is empty or ends in ``/``;
         - ``spec`` or ``branches`` does not exist or is not a file (the message names
           the path);
         - ``options`` has no ``project`` key;
@@ -235,8 +236,12 @@ def simulation_step(
             f"in '/', got {outputs!r}."
         )
     run_dir = registry.path_for(outputs)
+    if env is None:
+        env = sys.prefix
     if not env:
-        raise ValueError(f"Step '{step}': env must be a non-empty string, got {env!r}.")
+        raise ValueError(
+            f"Step '{step}': env must be a non-empty string or None, got {env!r}."
+        )
     spec_path = _existing_file(step, "spec", spec)
     branches_path = _existing_file(step, "branches", branches)
     _check_options(step, options)

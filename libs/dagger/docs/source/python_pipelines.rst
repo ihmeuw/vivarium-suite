@@ -505,10 +505,9 @@ sums the deaths by draw:
    :language: python
    :caption: pipeline.py
 
-In a model's pipeline, ``env`` names the model's environment. The example uses
-``sys.prefix``, the environment that ``dagger`` runs in, so that it needs no other
-environment; that environment must then have ``vivarium-psimulate`` with its
-``cluster`` extra.
+``env`` names the environment that psimulate runs in. Without ``env``, the step uses
+the environment that ``dagger`` runs in, which the example names as ``sys.prefix``;
+that environment must then have ``vivarium-psimulate`` with its ``cluster`` extra.
 
 Running a simulation step through Jobmon
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -910,14 +909,14 @@ always from the run that failed. The step does not remove the other outputs of a
 earlier run, so the notebook must write every output on every run. ``dagger`` creates
 the directory of each output, and of the executed notebook, before the notebook runs.
 
-``env`` is required. It names the environment that the notebook runs in, as a conda env
+``env`` names the environment that the notebook runs in, as a conda env
 or venv name or the path to its prefix, and it is checked when the pipeline is built or
 previewed. That environment must have ``papermill`` and ``ipykernel`` installed; the
 environment that ``dagger`` runs in needs neither. The notebook always runs on the
 Python of ``env``: the step makes a temporary Jupyter kernel for it, and the kernel that
-the notebook's metadata names is not used. The example uses ``sys.prefix``, the
-environment that ``dagger`` runs in, so that environment must then have ``papermill``
-and ``ipykernel``.
+the notebook's metadata names is not used. Without ``env``, the step uses the
+environment that ``dagger`` runs in, which the example names as ``sys.prefix``; that
+environment must then have ``papermill`` and ``ipykernel``.
 
 Like every step in the alpha, a notebook step runs on every build (see
 `What the alpha does`_). ``resources=`` sets the step's compute resources for a run

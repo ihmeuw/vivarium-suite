@@ -293,14 +293,16 @@ class _RemoteFailure(Exception):
 def test_simulation_step_returns_one_command_task_under_the_declared_env(
     model: _Model,
 ) -> None:
-    """simulation_step returns a Task whose run is one command string, whose env is the given env, and whose code_id is always-stale."""
+    """simulation_step returns a Task whose run is one command string, whose env is the given env, or sys.prefix for None, and whose code_id is always-stale."""
     task = _step(model, model.registry())
     named = _step(model, model.registry(), env=_NAMED_ENV)
+    default = _step(model, model.registry(), env=None)
 
     assert isinstance(task.run, str)
     assert task.env == str(model.env)
     assert isinstance(task.code_id, AlwaysStaleNode)
     assert named.env == _NAMED_ENV
+    assert default.env == sys.prefix
 
 
 def test_resources_are_carried_and_default_to_empty(model: _Model) -> None:
