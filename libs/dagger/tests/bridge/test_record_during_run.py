@@ -41,10 +41,10 @@ from tests.bridge.helpers import (
     bound_names,
     build_root,
     chain_build,
+    comparable_lockfile_entries,
     constant_steps,
     journal_holds,
     lockfile_entries,
-    lockfile_entries_without,
     make_dir,
     only_state,
     registry,
@@ -494,9 +494,11 @@ def test_an_input_edited_after_its_step_was_recorded_runs_the_step_in_the_next_b
     _rewrite(edited_first.inputs["raw"])
     build(edited_first.tasks, edited_first.state)
     # The root input is saved under its absolute path, which holds its fixture's directory.
-    before_the_edit = lockfile_entries_without(unedited.state, tmp_path / "unedited")[first]
-    edited_before = lockfile_entries_without(edited_first.state, tmp_path / "edited_first")
-    # A step's entry holds the state of its input, so it tells the two inputs apart.
+    unedited_entries = comparable_lockfile_entries(unedited.state, tmp_path / "unedited")
+    before_the_edit = unedited_entries[first]
+    edited_before = comparable_lockfile_entries(edited_first.state, tmp_path / "edited_first")
+    # A step's entry holds the state of its input's bytes, so it tells the two inputs
+    # apart, also with the state of its parameters node left out of the comparison.
     assert edited_before[first] != before_the_edit
 
     def edit_once_recorded(jobmon_run: JobmonRun) -> None:
@@ -505,9 +507,8 @@ def test_an_input_edited_after_its_step_was_recorded_runs_the_step_in_the_next_b
         _rewrite(fx.inputs["raw"])
 
     _bridged(fx.tasks, fx.state, _Scripted(after=edit_once_recorded))
-    recorded_entry = lockfile_entries_without(fx.state, tmp_path / "edited_during_the_run")[
-        first
-    ]
+    recorded = comparable_lockfile_entries(fx.state, tmp_path / "edited_during_the_run")
+    recorded_entry = recorded[first]
     next_build = FakeJobmon()
     _bridged(fx.tasks, fx.state, next_build)
 

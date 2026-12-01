@@ -399,11 +399,11 @@ def preview(
     that snapshot, so a step added to ``pipeline`` afterwards is not in this plan. Each
     reason's ``node`` is relabeled. A file the pipeline's registry knows reads
     ``file '<key>'`` (``run directory '<key>'`` for a simulation's run directory), a
-    step's code identity reads ``code of '<step>'``, a step's command reads
-    ``command of '<step>'``, and a step name reads ``step '<step>'``. Any other node
-    keeps pytask's name, which for a file is its path. The registry knows only the
-    pipeline's root inputs and the outputs of steps added with the step methods, so
-    each output of a step added with
+    step's code identity reads ``code of '<step>'``, a step's parameters node reads
+    ``parameters of '<step>'``, a step's command reads ``command of '<step>'``, and a
+    step name reads ``step '<step>'``. Any other node keeps pytask's name, which for a
+    file is its path. The registry knows only the pipeline's root inputs and the outputs
+    of steps added with the step methods, so each output of a step added with
     :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`, and each of its inputs
     whose key the pipeline does not know, is named by path.
 
@@ -656,6 +656,8 @@ def _labels(pipeline: _PipelineSnapshot) -> dict[str, str]:
         labels[task.name] = f"step {task.name!r}"
         if task.code_id is not None:
             labels[task.code_id.name] = f"code of {task.name!r}"
+        if task.parameters is not None:
+            labels[task.parameters.name] = f"parameters of {task.name!r}"
         if isinstance(task.run, str):
             labels[f"{task.name}::{COMMAND_KEY}"] = f"command of {task.name!r}"
         if registry is None:

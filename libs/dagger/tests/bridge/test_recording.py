@@ -27,15 +27,16 @@ from rich.theme import Theme
 from tests.bridge import step_targets
 from tests.bridge.helpers import (
     LONG_RECORD_INTERVAL,
+    PARAMETERS_SUFFIX,
     SHORT_RECORD_INTERVAL,
     always_stale,
     bound_names,
+    comparable_lockfile_entries,
     constant_steps,
     failure_of,
     journal_holds,
     journal_ids,
     lockfile_entries,
-    lockfile_entries_without,
     make_dir,
     registry,
     remote_failure,
@@ -299,9 +300,13 @@ def test_a_bridged_build_succeeds_and_writes_the_lockfile_entries_of_a_local_bui
     assert bound_names(fake_jobmon) == [list(bridged.steps)]
     entries = lockfile_entries(bridged.state)
     assert sorted(entries) == sorted(bridged.steps)
-    assert lockfile_entries_without(
+    # The comparison below leaves out the state of each parameters node, so check here
+    # that each step has one.
+    for step in bridged.steps:
+        assert f"{step}{PARAMETERS_SUFFIX}" in str(entries[step]), entries[step]
+    assert comparable_lockfile_entries(
         bridged.state, tmp_path / "bridged"
-    ) == lockfile_entries_without(local.state, tmp_path / "local")
+    ) == comparable_lockfile_entries(local.state, tmp_path / "local")
 
 
 def test_a_second_bridged_build_reports_skip_unchanged_and_binds_nothing(

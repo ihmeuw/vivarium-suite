@@ -102,11 +102,17 @@ with a detail in parentheses (see `What a Python step's code is`_). A step that 
 run is printed as ``skip <step>``, followed by why: ``unchanged``, or ``not selected``
 when ``--until`` leaves it out. A last line, such as ``2 of 3 steps would run.``, counts
 the steps that would run. Apart from the detail described below, each reason names a file
-by its key, a step's code as ``code of '<step>'``, and a step as ``step '<step>'``, never
-by a file path. For this example, before its first run, the output starts like this::
+by its key, a step's code as ``code of '<step>'``, a step's parameters as ``parameters of
+'<step>'``, and a step as ``step '<step>'``, never by a file path. For this example,
+before its first run, the output starts like this::
 
-    run  population: code of 'population' has no recorded state; step 'population' has no recorded state; file 'population.parquet' is missing
+    run  population: parameters of 'population' has no recorded state; code of 'population' has no recorded state; step 'population' has no recorded state; file 'population.parquet' is missing
     run  adults: step 'population' would run first
+
+Every step also runs again when its definition changes: when an argument is given another
+file (including when a root input's key is pointed at another file), an input is added or
+removed, or a product is renamed. ``dagger preview`` then shows ``parameters of '<step>'
+changed`` as the step's reason.
 
 ``dagger preview`` also takes ``--until``, and plans only the steps that ``dagger run``
 would run with the same option.
@@ -557,9 +563,10 @@ build.
 A step with one output is named after its key by default. A step with more than one
 output has no default name, so pass ``name=``. An output name must be a valid Python
 identifier, must not be a Python keyword or one of the reserved names ``__code_id__``,
-``__command__``, ``__executed__``, ``__notebook__`` and ``__output__``, and must not be
-the name of one of the step's inputs. These rules, and the rules for each key, are
-checked when the step is added, before any of its keys is registered.
+``__command__``, ``__executed__``, ``__notebook__``, ``__output__`` and
+``__parameters__``, and must not be the name of one of the step's inputs. These rules,
+and the rules for each key, are checked when the step is added, before any of its keys
+is registered.
 
 If the function returns something other than a dict, a dict with a missing or extra
 name, or a value that is not a DataFrame, the step fails and nothing is saved. The

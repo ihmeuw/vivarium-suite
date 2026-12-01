@@ -9,6 +9,7 @@ no such state is saved. pytask saves each of these nodes in ``pytask.lock`` unde
 """
 
 import hashlib
+import json
 import os
 import stat
 import uuid
@@ -20,7 +21,7 @@ from typing import Any, Literal, cast
 import _pytask.lockfile
 import _pytask.state
 from _pytask.path import HashPathCache
-from pytask import PathNode
+from pytask import PathNode, PNode
 
 Condition = Literal["ok", "missing", "unreadable"]
 """Whether a node can give a state.
@@ -152,6 +153,18 @@ def saved_name(
         if path.is_relative_to(resolved_root):
             return prefix + path.relative_to(resolved_root).as_posix()
     return path.as_posix()
+
+
+def saved_names(nodes: Mapping[str, PNode]) -> dict[str, str]:
+    """Return, for each node in ``nodes``, its ``saved_name``, or else its ``name``.
+
+    The ``name`` is used for a node whose ``saved_name`` is missing, ``None`` or empty.
+    """
+    names: dict[str, str] = {}
+    for key, node in nodes.items():
+        saved = getattr(node, "saved_name", None)
+        names[key] = saved if isinstance(saved, str) and saved else node.name
+    return names
 
 
 def _saved_name_or_none(
@@ -347,3 +360,69 @@ class AlwaysStaleNode:
     def save(self, value: Any) -> None:
         """Reject saves: this is a dependency, not a product."""
         raise NotImplementedError("AlwaysStaleNode is a dependency and cannot be saved.")
+
+
+@dataclass
+class ParametersNode:
+    """A step's parameters: which file each argument and each product is.
+
+    pytask saves a state for each node a step depends on, but not which argument a node
+    is passed as, and it does not notice a dependency that was removed. This node's state
+    covers both. It holds the saved name of each file, as ``pytask.lock`` does (see
+    :func:`saved_name`), so the state is the same from another checkout and into another
+    output root for files under the repository root or the output root. A file outside
+    both roots is named by its absolute path. The state does not change when the content
+    of an input file changes.
+    """
+
+    name: str
+    """The node's name, ``"<step>::parameters"``, which is unique in the pipeline."""
+    text: str
+    """The canonical JSON of the step's parameters, as :func:`parameters_node` builds it."""
+    attributes: dict[Any, Any] = field(default_factory=dict, compare=False)
+    """pytask node attributes; unused, kept to satisfy the node protocol."""
+
+    @property
+    def signature(self) -> str:
+        """Return a hash of the node's name, so no two steps share a node."""
+        return hashlib.sha256(self.name.encode()).hexdigest()
+
+    def state(self) -> str:
+        """Return the sha256 hex digest of ``text``."""
+        return hashlib.sha256(self.text.encode()).hexdigest()
+
+    def load(self, is_product: bool = False) -> "ParametersNode":
+        """Return the node itself; a step's function does not receive it."""
+        return self
+
+    def save(self, value: Any) -> None:
+        """Refuse to save, since the node is read-only."""
+        raise NotImplementedError("ParametersNode is a dependency and cannot be saved.")
+
+
+def parameters_node(
+    step: str, *, inputs: Mapping[str, str], outputs: Mapping[str, str]
+) -> ParametersNode:
+    """Return the parameters node of the step named ``step``.
+
+    Parameters
+    ----------
+    step
+        The step's name.
+    inputs
+        The saved name of the file of each input, by argument name, as
+        :func:`saved_names` gives it. A file outside the repository root and the output
+        root is named by its absolute path, as in ``pytask.lock``.
+    outputs
+        The saved name of the file of each product, by output name, in the same form.
+
+    Returns
+    -------
+        A node named ``"<step>::parameters"`` whose ``text`` is canonical JSON with the
+        two keys ``"inputs"`` and ``"outputs"``: keys sorted at every level, no
+        insignificant white space, ASCII only. Two calls whose mappings differ only in
+        key order give equal text.
+    """
+    content = {"inputs": dict(inputs), "outputs": dict(outputs)}
+    text = json.dumps(content, sort_keys=True, separators=(",", ":"))
+    return ParametersNode(name=f"{step}::parameters", text=text)

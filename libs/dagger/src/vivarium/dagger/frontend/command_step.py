@@ -29,6 +29,7 @@ from typing import Any
 
 from pytask import PathNode
 
+from vivarium.dagger.backend.nodes import parameters_node, saved_names
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.frontend.notebook_step import _RESERVED_NAMES
@@ -122,13 +123,13 @@ def command_step(
         empty; ``outputs`` is empty; ``name`` is ``None`` and ``outputs`` has more than
         one entry; a name in ``inputs`` or ``outputs`` is not a valid Python identifier,
         is a Python keyword, is reserved (``__code_id__``, ``__command__``,
-        ``__executed__``, ``__notebook__``, ``__output__``) or appears in both; two
-        ``outputs`` keys resolve to one path (the message names both); an input and an
-        output are one file, by key or by resolved path (the message names both, with
-        their keys); a placeholder in ``command`` is not exactly an input or output name,
-        as for an unknown name, ``{}``, ``{0}``, a conversion, a format spec, an attribute
-        or an index; or ``command`` has a single ``{`` or ``}`` that is not part of a
-        placeholder. A placeholder message quotes the placeholder as written, lists the
+        ``__executed__``, ``__notebook__``, ``__output__``, ``__parameters__``) or
+        appears in both; two ``outputs`` keys resolve to one path (the message names
+        both); an input and an output are one file, by key or by resolved path (the
+        message names both, with their keys); a placeholder in ``command`` is not exactly
+        an input or output name, as for an unknown name, ``{}``, ``{0}``, a conversion, a
+        format spec, an attribute or an index; or ``command`` has a single ``{`` or ``}``
+        that is not part of a placeholder. A placeholder message quotes the placeholder as written, lists the
         input and output names in sorted order, suggests the closest name when one is
         close, and says how to write a literal brace. The message for a single brace
         says that the command has a single ``{`` or ``}`` that is not part of a
@@ -185,6 +186,9 @@ def command_step(
         outputs=nodes,
         resources={} if resources is None else resources,
         env=env,
+        parameters=parameters_node(
+            task_name, inputs=saved_names(dependencies), outputs=saved_names(nodes)
+        ),
     )
 
 
