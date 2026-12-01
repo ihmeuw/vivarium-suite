@@ -1,3 +1,8 @@
+**6.2.0 - 12/01/26**
+
+- Raise a ``PopulationError`` when a population initializer creates a column it did
+  not register
+
 **6.1.2 - 11/30/26**
 
 - Name the components that registered modifiers in the warning for a pipeline
