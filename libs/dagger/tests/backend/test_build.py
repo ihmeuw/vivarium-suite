@@ -1,3 +1,5 @@
+import contextlib
+import os
 import re
 import signal
 import subprocess
@@ -580,6 +582,39 @@ def test_build_gives_pytask_a_temporary_database_outside_the_root_and_removes_it
     assert seen["existed"]
     assert root.resolve() not in (directory, *directory.parents)
     assert not directory.exists()
+
+
+def _open_files() -> set[str]:
+    """Return the path that each open file descriptor of this process names."""
+    names = set()
+    for descriptor in Path("/proc/self/fd").iterdir():
+        # A descriptor can close between the listing and the read.
+        with contextlib.suppress(OSError):
+            names.add(os.readlink(descriptor))
+    return names
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc/self/fd")
+def test_build_closes_its_temporary_database_before_it_removes_the_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a real build, no open file descriptor of the process names the temporary database file, including a deleted one; NFS keeps a file that is still open in its directory, which then cannot be removed."""
+    seen: dict[str, Any] = {}
+    real_build = pytask.build
+
+    def recording_build(**kwargs: Any) -> Any:
+        """Record the database, then build as pytask does."""
+        seen["url"] = kwargs.get("database_url")
+        return real_build(**kwargs)
+
+    monkeypatch.setattr(pytask, "build", recording_build)
+    tasks = [_copy("a", _write(tmp_path / "src", "x"), tmp_path / "a")]
+
+    session = build(tasks, tmp_path / "state")
+
+    assert session.exit_code == pytask.ExitCode.OK
+    database = str(seen["url"]).removeprefix("sqlite:///")
+    assert not [name for name in _open_files() if name.startswith(database)]
 
 
 def test_build_passes_a_given_database_url_unchanged_and_makes_no_directory(
