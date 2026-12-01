@@ -258,6 +258,21 @@ code reason, with the file, the line and what the line does:
 ``dagger`` does not see a process that installed code starts, or a file that a function
 reads while the step runs.
 
+``dagger`` reads a step's code from the files, not from the running process. In a Python
+process that builds a pipeline more than once, such as a notebook kernel that calls
+:func:`~vivarium.dagger.frontend.execution.run` twice, restart the process after you edit
+code that a step imports. Without a restart, the next build runs the step with the module
+that the process had already imported and records the step as current for the edited file,
+and later builds skip the step although its output came from the old code. ``dagger run``
+starts a new process for each build, and a step that runs through Jobmon imports its code
+on the compute node, so neither is affected.
+
+A file that a module writes while it is imported counts as a file that it reads, unless it
+is written with ``open()`` and a mode that writes, ``write_text()`` or ``write_bytes()``. A
+module that calls ``DataFrame.to_csv()`` or ``gzip.open(path, "wb")`` at import, with a path
+built from its own location, has that file in its code identity, so a change to the
+file's bytes makes the step run again.
+
 Running through Jobmon
 ----------------------
 
