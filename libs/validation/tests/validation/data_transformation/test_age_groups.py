@@ -112,20 +112,18 @@ def test_age_group_fraction_contained_by(
     assert group.fraction_contained_by(other_group) == fraction
 
 
-def test_age_group_matching() -> None:
-    """Test that a group is replaced by an equal group from a schema when one exists."""
+def test_age_schema_find() -> None:
+    """Test that a schema returns its equal group, or None when it has no equal group."""
     schema = AgeSchema.from_tuples(
         [
             ("Early Neonatal", 0.0, round(7 / DAYS_PER_YEAR, 8)),
             ("Late Neonatal", round(7 / DAYS_PER_YEAR, 8), round(28 / DAYS_PER_YEAR, 8)),
         ]
     )
-    early_neonatal = AgeGroup.from_string("early_neonatal")
-    unmatched = AgeGroup("1_to_2", 1, 2)
 
-    assert early_neonatal.matching(schema) is schema[0]
-    assert unmatched.matching(schema) is unmatched
-    assert early_neonatal.matching(None) is early_neonatal
+    assert schema.find(AgeGroup.from_string("early_neonatal")) is schema[0]
+    assert schema.find(AgeGroup.from_string("late_neonatal")) is schema[1]
+    assert schema.find(AgeGroup("1_to_2", 1, 2)) is None
 
 
 def check_example_age_schema(age_schema: AgeSchema) -> None:

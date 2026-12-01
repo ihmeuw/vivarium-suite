@@ -112,8 +112,9 @@ class AgeGroup:
         """
         Return the amount of this group that is contained within another group.
 
-        An overlap of AGE_TOLERANCE or less counts as no overlap, so that bounds stored at
-        different precisions do not leak a sliver of this group into a neighboring group.
+        An overlap of AGE_TOLERANCE or less counts as no overlap. When one source stores a
+        shared boundary at lower precision, two adjacent groups can overlap by a tiny amount,
+        and that overlap should count as zero.
 
         Parameters
         ----------
@@ -128,27 +129,6 @@ class AgeGroup:
         if overlap <= AGE_TOLERANCE:
             return 0.0
         return overlap / self.span
-
-    def matching(self, schema: AgeSchema | None) -> AgeGroup:
-        """Return the group in a schema that equals this group, or this group if none does.
-
-        Equality uses AGE_TOLERANCE, so the returned group carries the schema's name and
-        bounds even when its bounds were stored at a different precision.
-
-        Parameters
-        ----------
-        schema
-            The schema to search. If None, this group is returned.
-
-        Returns
-        -------
-            The matching group from the schema, or this group if there is no match.
-        """
-        if schema is not None:
-            for group in schema.age_groups:
-                if group == self:
-                    return group
-        return self
 
     @classmethod
     def from_string(cls, name: str) -> AgeGroup:
@@ -302,7 +282,27 @@ class AgeSchema:
         -------
             True if the age group is contained in the schema, False otherwise.
         """
-        return any(item == group for group in self.age_groups)
+        return self.find(item) is not None
+
+    def find(self, item: AgeGroup) -> AgeGroup | None:
+        """Return the group in this schema that equals an age group, or None if none does.
+
+        Equality uses AGE_TOLERANCE, so the returned group carries this schema's name and
+        bounds even when the bounds of the given group were stored at a different precision.
+
+        Parameters
+        ----------
+        item
+            The age group to look for.
+
+        Returns
+        -------
+            The equal group from this schema, or None if there is no equal group.
+        """
+        for group in self.age_groups:
+            if group == item:
+                return group
+        return None
 
     def is_subset(self, other: AgeSchema) -> bool:
         """
@@ -340,18 +340,18 @@ class AgeSchema:
         age_ranges
             A list of tuples containing the start and end ages of the age groups.
         target_schema
-            A schema whose matching age groups replace the groups built from the ranges.
+            A schema whose equal age groups replace the groups built from the ranges.
 
         Returns
         -------
             An AgeSchema with the specified age groups.
         """
-        return cls(
-            [
-                AgeGroup.from_range(start, end).matching(target_schema)
-                for start, end in age_ranges
-            ]
-        )
+        age_groups = []
+        for start, end in age_ranges:
+            group = AgeGroup.from_range(start, end)
+            match = target_schema.find(group) if target_schema is not None else None
+            age_groups.append(group if match is None else match)
+        return cls(age_groups)
 
     @classmethod
     def from_strings(cls, age_strings: list[str]) -> AgeSchema:
@@ -579,7 +579,10 @@ def _format_dataframe(target_schema: AgeSchema, df: pd.DataFrame) -> pd.DataFram
 def _age_group_lookup(
     df: pd.DataFrame, target_schema: AgeSchema
 ) -> tuple[list[AgeKey], dict[AgeKey, AgeGroup]]:
-    """Return each row's age key and a map from each key to its group, snapped to the target."""
+    """Return each row's age key and a map from each key to its age group.
+
+    Where the target has an equal group, the map holds the target's group.
+    """
     levels = _age_index_levels(df)
     make_group: Callable[[AgeKey], AgeGroup]
     if levels == _AGE_GROUP_AND_RANGE_LEVELS:
@@ -591,7 +594,11 @@ def _age_group_lookup(
     # The relabel must index the lookup with these same key objects, because a key that
     # holds NaN equals only itself.
     keys = _age_keys(df, levels)
-    lookup = {key: make_group(key).matching(target_schema) for key in set(keys)}
+    lookup = {}
+    for key in set(keys):
+        group = make_group(key)
+        match = target_schema.find(group)
+        lookup[key] = group if match is None else match
     return keys, lookup
 
 
@@ -641,9 +648,8 @@ def _relabel_age_index(
         else df.index.get_level_values(name)
         for name in output_names
     ]
-    df = df.copy()
-    df.index = pd.Index(arrays[0]) if len(arrays) == 1 else pd.MultiIndex.from_arrays(arrays)
-    return df
+    index = pd.Index(arrays[0]) if len(arrays) == 1 else pd.MultiIndex.from_arrays(arrays)
+    return df.set_axis(index, axis=0)
 
 
 @utils.check_io(df=SingleNumericColumn, out=SingleNumericColumn)
