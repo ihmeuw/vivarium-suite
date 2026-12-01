@@ -828,7 +828,7 @@ def test_an_unknown_extension_is_refused_naming_it_and_the_formats_that_work(
 def test_an_image_without_dot_on_path_is_refused_naming_graphviz(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With no 'dot' program on PATH, graph() to a .svg file raises ValueError naming '.svg', Graphviz's dot program, the text formats, and 'conda install graphviz', and writes no file."""
+    """With no 'dot' program on PATH, graph() to a .svg file raises ValueError naming '.svg', Graphviz's dot program, the text formats, and where to get Graphviz, and writes no file."""
     pipeline = _example_pipeline(tmp_path)
     graphs = tmp_path / "graphs"
     graphs.mkdir()
@@ -845,7 +845,8 @@ def test_an_image_without_dot_on_path_is_refused_naming_graphviz(
     assert re.search(r"\bdot\b", message.replace(".dot", "")), message
     for known in _TEXT_EXTENSIONS:
         assert _names_extension(message, known), (known, message)
-    assert "conda install graphviz" in message, message
+    assert "https://graphviz.org/download/" in message, message
+    assert "conda" not in message, message
     assert list(graphs.iterdir()) == []
 
 
