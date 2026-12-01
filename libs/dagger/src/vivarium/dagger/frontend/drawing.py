@@ -42,8 +42,8 @@ The format follows the output file's extension, compared without regard to case:
 - ``.dot`` or ``.gv``: Graphviz DOT text.
 - ``.svg``, ``.png`` or ``.pdf``: an image. Graphviz's ``dot`` program draws it from the
   DOT text to its standard output, and :func:`graph` then writes it to the file, so a
-  failing ``dot`` writes no file. These need ``dot`` on ``PATH``, for example from
-  ``conda install graphviz``.
+  failing ``dot`` writes no file. These need Graphviz installed, with ``dot`` on
+  ``PATH`` (https://graphviz.org/download/).
 
 For the three steps of the ``dagger`` command's example pipeline, a chain of ``population``,
 ``adults`` and ``summary``, the Mermaid text is::
@@ -143,7 +143,7 @@ def graph(pipeline: Pipeline, path: Path | str) -> None:
         and lists the formats that work. Also if the extension is one of
         :data:`IMAGE_FORMATS` and ``dot`` is not on ``PATH``; the message names the
         extension, says that it needs Graphviz's ``dot`` program, lists the text formats
-        that work without it, and says how to install Graphviz. Nothing is written in
+        that work without it, and says where to get Graphviz. Nothing is written in
         either case.
     GraphError
         If ``dot`` exits with a nonzero status. The message names the extension and
@@ -176,8 +176,8 @@ def _graph(pipeline: _PipelineSnapshot, path: Path | str) -> None:
             raise ValueError(
                 f"Writing a {suffix} image needs Graphviz's dot program, which is not on "
                 f"PATH. Write one of the text formats {_listed(TEXT_FORMATS)}, which need "
-                "no other program, or install Graphviz, for example with 'conda install "
-                "graphviz'."
+                "no other program, or install Graphviz (https://graphviz.org/download/) "
+                "so that dot is on PATH."
             )
     nodes, edges = _layout(pipeline)
     if dot is not None:

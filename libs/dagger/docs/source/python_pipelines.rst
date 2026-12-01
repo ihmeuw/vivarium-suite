@@ -232,9 +232,11 @@ source, is left out.
 The file's extension picks the format. ``.mmd`` writes Mermaid text, which GitHub, VS
 Code's Markdown preview and JupyterLab draw as a picture, and ``.md`` writes the same text
 in a Markdown code block. ``.dot`` or ``.gv`` writes Graphviz DOT text. ``.svg``, ``.png``
-and ``.pdf`` write an image and need Graphviz's ``dot`` program on ``PATH``, for example
-from ``conda install graphviz``; without it, ``dagger`` refuses these extensions and
-names the formats that work. If ``dot`` fails, no file is written. From Python,
+and ``.pdf`` write an image and need `Graphviz <https://graphviz.org/download/>`_
+installed, with its ``dot`` program on ``PATH``. Graphviz is not a Python package, so an
+environment built with ``uv`` or ``pip`` does not have it. Without it, ``dagger`` refuses
+these extensions and names the formats that work. If ``dot`` fails, no file is written.
+From Python,
 :func:`~vivarium.dagger.frontend.drawing.graph` does the same for a ``Pipeline``.
 
 For the example above, ``graph.mmd`` holds::
