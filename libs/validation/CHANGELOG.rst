@@ -1,4 +1,4 @@
-**0.6.1 - 12/01/26**
+**0.6.1 - 12/02/26**
 
 - Match age groups whose bounds are stored at different precisions when formatting a
   DataFrame to a target age schema, instead of dropping their rows
