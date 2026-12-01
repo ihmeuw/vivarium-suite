@@ -40,7 +40,12 @@ from vivarium.dagger.backend.build import (
     COLLECT_SIMULATION_VARIABLE,
     describe_exit,
 )
-from vivarium.dagger.backend.nodes import RunDirectoryNode, file_node
+from vivarium.dagger.backend.nodes import (
+    RunDirectoryNode,
+    file_node,
+    parameters_node,
+    saved_names,
+)
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.frontend._collect_simulation import (
@@ -261,13 +266,17 @@ def simulation_step(
     # TODO(MIC-7759): a simulation step's code identity starts at the components that its
     # model specification names (the specification reader); until then code_id defaults
     # to always-stale.
+    task_outputs = {_RUN_OUTPUT: run_node}
     return Task(
         name=step,
         run=command,
         inputs=inputs,
-        outputs={_RUN_OUTPUT: run_node},
+        outputs=task_outputs,
         resources={} if resources is None else resources,
         env=env,
+        parameters=parameters_node(
+            step, inputs=saved_names(inputs), outputs=saved_names(task_outputs)
+        ),
     )
 
 

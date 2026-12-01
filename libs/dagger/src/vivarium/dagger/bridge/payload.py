@@ -18,7 +18,7 @@ from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import Any
 
-from vivarium.dagger.backend.build import CODE_ID_KEY, COMMAND_KEY
+from vivarium.dagger.backend.build import CODE_ID_KEY, COMMAND_KEY, PARAMETERS_KEY
 from vivarium.dagger.backend.env import resolve_env_bin_path, resolve_env_prefix
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.frontend.python_step import PythonStepRun, target_reference
@@ -62,8 +62,9 @@ def payload_for(
         The task to send to a node.
     kwargs
         The arguments pytask passes to the task's function: each input's and output's
-        loaded value by name. The reserved ``__code_id__`` and ``__command__`` entries are
-        left out of the recipe, and a command task's recipe uses none of them.
+        loaded value by name. The reserved ``__code_id__``, ``__command__`` and
+        ``__parameters__`` entries are left out of the recipe, and a command task's recipe
+        uses none of them.
     env_paths
         Resolved ``bin`` paths of envs, keyed by the env as the task declares it. A
         task's env found here is not resolved again, and an env that this call resolves
@@ -119,7 +120,7 @@ def payload_for(
         raise ValueError(f"{refused}. {error}") from error
     encoded: dict[str, JSONValue] = {}
     for name, value in kwargs.items():
-        if name in (CODE_ID_KEY, COMMAND_KEY):
+        if name in (CODE_ID_KEY, COMMAND_KEY, PARAMETERS_KEY):
             continue
         try:
             encoded[name] = encode(value)

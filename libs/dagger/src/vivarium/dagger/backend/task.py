@@ -34,6 +34,10 @@ class Task:
     :class:`~vivarium.dagger.backend.nodes.AlwaysStaleNode`, which re-runs the step on
     every build. A python step built by the frontend gets a
     :class:`~vivarium.dagger.backend.code_identity.CodeIdentityNode`."""
+    parameters: PNode | None = None
+    """The step's parameters node (see
+    :func:`~vivarium.dagger.backend.nodes.parameters_node`), or ``None`` for a task
+    built without one, which then has no such dependency."""
 
     def __post_init__(self) -> None:
         """Reject an empty name or a callable ``run`` with an env, and default an omitted

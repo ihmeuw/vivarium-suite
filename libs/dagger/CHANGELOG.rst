@@ -15,6 +15,8 @@
 - Write no ``pytask.sqlite3`` to the state folder, and ignore one that is there
 - Fail a step before it runs when an input file is missing or cannot be read, and after it
   runs when an output is; a preview shows "is missing" or "cannot be read"
+- Re-run a step when its arguments exchange files, an input is added or removed, or a
+  product is renamed; every step runs once after this upgrade
 
 **0.1.0 - 11/04/26**
 

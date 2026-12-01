@@ -52,9 +52,14 @@ from typing import Any
 
 from pytask import PathNode
 
-from vivarium.dagger.backend.build import CODE_ID_KEY, COMMAND_KEY, describe_exit
+from vivarium.dagger.backend.build import (
+    CODE_ID_KEY,
+    COMMAND_KEY,
+    PARAMETERS_KEY,
+    describe_exit,
+)
 from vivarium.dagger.backend.code_hash import PARAMETERS_TAG, cell_source
-from vivarium.dagger.backend.nodes import file_node
+from vivarium.dagger.backend.nodes import file_node, parameters_node, saved_names
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.runtime.python_run import PYTHON_OUTPUT as _PYTHON_OUTPUT
@@ -77,7 +82,14 @@ _EXECUTED_OUTPUT = "__executed__"
 """Task output name under which the executed notebook's node is attached."""
 
 _RESERVED_NAMES = frozenset(
-    {_NOTEBOOK_INPUT, _EXECUTED_OUTPUT, _PYTHON_OUTPUT, CODE_ID_KEY, COMMAND_KEY}
+    {
+        _NOTEBOOK_INPUT,
+        _EXECUTED_OUTPUT,
+        _PYTHON_OUTPUT,
+        CODE_ID_KEY,
+        COMMAND_KEY,
+        PARAMETERS_KEY,
+    }
 )
 """Names no step input, output or notebook parameter may take, because a task or the
 backend uses them."""
@@ -161,13 +173,13 @@ def notebook_step(
         If ``name`` or ``env`` is empty; a parameter name in ``inputs``, ``outputs`` or
         ``parameters`` is not a valid Python identifier, is a keyword, appears in more
         than one of the three, or is reserved (``__notebook__``, ``__executed__``,
-        ``__output__``, ``__code_id__``, ``__command__``); a parameter value is not a
-        ``str``, a real number, a ``bool`` or ``None`` (the message says to pass files
-        through ``inputs`` and to convert a numpy ``bool_`` with ``bool()``); ``notebook``
-        does not end in ``.ipynb`` or does not exist; ``executed`` does not end in
-        ``.ipynb``; or two of ``notebook``, ``executed`` and the ``outputs`` keys resolve
-        to one path, as when an ``outputs`` key equals ``executed`` or is given twice (the
-        message names both).
+        ``__output__``, ``__code_id__``, ``__command__``, ``__parameters__``); a parameter
+        value is not a ``str``, a real number, a ``bool`` or ``None`` (the message says to
+        pass files through ``inputs`` and to convert a numpy ``bool_`` with ``bool()``);
+        ``notebook`` does not end in ``.ipynb`` or does not exist; ``executed`` does not
+        end in ``.ipynb``; or two of ``notebook``, ``executed`` and the ``outputs`` keys
+        resolve to one path, as when an ``outputs`` key equals ``executed`` or is given
+        twice (the message names both).
         Except for an empty ``name``, each of these messages starts with
         ``Step '<name>':``.
         When ``inputs``, ``outputs`` and ``parameters`` hold at least one name between
@@ -220,16 +232,21 @@ def notebook_step(
     )
     # TODO(MIC-7759): a notebook step's code identity starts at its code cells, which no
     # task covers yet; until then code_id defaults to always-stale.
+    task_inputs = {
+        _NOTEBOOK_INPUT: file_node(source, **registry.saved_name_roots),
+        **dependencies,
+    }
+    task_outputs = {_EXECUTED_OUTPUT: executed_node, **nodes}
     return Task(
         name=task_name,
         run=command,
-        inputs={
-            _NOTEBOOK_INPUT: file_node(source, **registry.saved_name_roots),
-            **dependencies,
-        },
-        outputs={_EXECUTED_OUTPUT: executed_node, **nodes},
+        inputs=task_inputs,
+        outputs=task_outputs,
         resources={} if resources is None else resources,
         env=env,
+        parameters=parameters_node(
+            task_name, inputs=saved_names(task_inputs), outputs=saved_names(task_outputs)
+        ),
     )
 
 

@@ -34,6 +34,9 @@ JOURNAL = "pytask.lock.journal"
 """The name of the journal in a build's root that pytask appends each lockfile entry to
 while the build runs."""
 
+PARAMETERS_SUFFIX = "::parameters"
+"""The end of the name of a step's parameters node, which is ``<step>::parameters``."""
+
 WORKFLOW_ID = 4242
 """The workflow id that the tests give ``FakeJobmon``."""
 
@@ -198,17 +201,43 @@ def lockfile_entries(root: Path) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in lockfile.get("task", [])}
 
 
-def lockfile_entries_without(root: Path, directory: Path) -> dict[str, dict[str, Any]]:
-    """Return :func:`lockfile_entries` of ``root`` with ``directory``'s resolved path replaced.
+def comparable_lockfile_entries(root: Path, directory: Path) -> dict[str, dict[str, Any]]:
+    """Return ``root``'s :func:`lockfile_entries`, comparable across build directories.
 
-    A file outside the output root is saved under its absolute path, so the entries of
-    two builds in two directories are equal only once each directory is replaced.
+    A file outside the output root is saved under its absolute path, so ``directory``'s
+    resolved path is replaced in every name. A step's parameters node holds those saved
+    names, so its state is a hash that differs between two directories, and the state of
+    every dependency whose name ends with ``::parameters`` is replaced by a fixed marker.
+    The dependency itself stays in the entry, and every file state is kept.
     """
     text = json.dumps(lockfile_entries(root))
-    entries: dict[str, dict[str, Any]] = json.loads(
-        text.replace(directory.resolve().as_posix(), "<directory>")
+    entries: dict[str, dict[str, Any]] = _without_parameters_states(
+        json.loads(text.replace(directory.resolve().as_posix(), "<directory>"))
     )
     return entries
+
+
+def _without_parameters_states(value: Any) -> Any:
+    """Return ``value`` with the state of each parameters node in it replaced by a marker.
+
+    The state is the value under the node's name in a mapping of names to states, or the
+    ``state`` of a mapping that holds the node's name as a value.
+    """
+    if isinstance(value, list):
+        return [_without_parameters_states(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    names_the_node = any(
+        isinstance(item, str) and item.endswith(PARAMETERS_SUFFIX) for item in value.values()
+    )
+    replaced: dict[str, Any] = {}
+    for key, item in value.items():
+        under_its_name = key.endswith(PARAMETERS_SUFFIX) and isinstance(item, str)
+        if under_its_name or (names_the_node and key == "state"):
+            replaced[key] = "<parameters state>"
+        else:
+            replaced[key] = _without_parameters_states(item)
+    return replaced
 
 
 def journal_ids(root: Path) -> set[str]:

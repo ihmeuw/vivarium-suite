@@ -39,7 +39,7 @@ import pandas as pd
 from pytask import PNode
 
 from vivarium.dagger.backend.code_identity import CodeIdentityNode
-from vivarium.dagger.backend.nodes import AlwaysStaleNode
+from vivarium.dagger.backend.nodes import AlwaysStaleNode, parameters_node, saved_names
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.frontend.command_step import (
@@ -236,14 +236,18 @@ def python_step(
         node = registry.register_output(outputs)
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
+    nodes = {_PYTHON_OUTPUT: node}
     return Task(
         name=task_name,
         run=run,
         inputs=dependencies,
-        outputs={_PYTHON_OUTPUT: node},
+        outputs=nodes,
         resources={} if resources is None else resources,
         env=None,
         code_id=_code_identity(task_name, target, repository_root),
+        parameters=parameters_node(
+            task_name, inputs=saved_names(dependencies), outputs=saved_names(nodes)
+        ),
     )
 
 
@@ -291,6 +295,9 @@ def _compile_outputs(
         resources={} if resources is None else resources,
         env=None,
         code_id=_code_identity(task_name, target, repository_root),
+        parameters=parameters_node(
+            task_name, inputs=saved_names(dependencies), outputs=saved_names(nodes)
+        ),
     )
 
 
