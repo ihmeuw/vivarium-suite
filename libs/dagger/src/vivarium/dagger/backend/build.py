@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytask
+from _pytask.database_utils import DatabaseSession
 
 from vivarium.dagger.backend.env import resolve_env_bin_path, resolve_env_prefix
 from vivarium.dagger.backend.task import Task, check_unique_task_names
@@ -264,8 +265,8 @@ def build(
         Extra keyword arguments passed to ``pytask.build``, including the Jobmon
         bridge's options, which :mod:`~vivarium.dagger.bridge.plugin` lists. Unless
         ``database_url`` is among them, pytask gets a new, empty database file in a
-        temporary directory outside ``root``, which is removed when the build returns or
-        raises. pytask then writes no ``pytask.sqlite3``, and the lockfile alone decides
+        temporary directory outside ``root``, which is closed and removed when the build
+        returns or raises. pytask then writes no ``pytask.sqlite3``, and the lockfile alone decides
         which steps are skipped.
 
     Returns
@@ -306,9 +307,19 @@ def build(
         if "database_url" not in kwargs:
             tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="dagger-pytask-"))
             kwargs["database_url"] = f"sqlite:///{tmp}/state.sqlite3"
+            # NFS keeps a deleted file that is still open in its directory, which then
+            # cannot be removed.
+            stack.callback(_close_database)
         return pytask.build(
             tasks=pytask_tasks, config=config, task_files=(), **selection, **kwargs
         )
+
+
+def _close_database() -> None:
+    """Close the connections of the database engine that pytask bound for the build."""
+    engine = DatabaseSession.kw.get("bind")
+    if engine is not None:
+        engine.dispose()
 
 
 def check_bridge_registered() -> None:

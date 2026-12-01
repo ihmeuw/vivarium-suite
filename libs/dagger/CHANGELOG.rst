@@ -21,6 +21,8 @@
   values with ``parameters=``, so a build can skip the step when the script's code, the
   command as written and the values are unchanged; only the named script and the
   first-party modules it imports are followed, not other code that the command runs
+- Fix a build or preview that failed with "Directory not empty" at its end when the
+  temporary directory (``TMPDIR``) is on NFS
 
 **0.1.0 - 11/04/26**
 
