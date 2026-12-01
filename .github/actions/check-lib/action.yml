@@ -73,10 +73,10 @@ runs:
 
     - name: Find the docs Python version
       id: docs-python
-      # Build the docs once per library, on its oldest supported Python version.
+      # Build the docs once per library, on its newest supported Python version.
       if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       run: |
-        VERSION=$(python -c 'import json, sys; print(min(json.load(open(sys.argv[1])), key=lambda v: tuple(map(int, v.split(".")))))' libs/${{ inputs.library }}/python_versions.json)
+        VERSION=$(python -c 'import json, sys; print(max(json.load(open(sys.argv[1])), key=lambda v: tuple(map(int, v.split(".")))))' libs/${{ inputs.library }}/python_versions.json)
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
       shell: bash
 

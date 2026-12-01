@@ -19,7 +19,7 @@ versions to test against, e.g.::
 
 Every version in that file gates a merge; they become entries in the package's CI
 matrix and the last entry is the canonical one used for deploys. The docs build and
-doctests run only on the oldest entry.
+doctests run only on the newest version.
 
 Candidate Versions
 ~~~~~~~~~~~~~~~~~~
