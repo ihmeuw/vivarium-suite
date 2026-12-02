@@ -1,3 +1,8 @@
+**0.8.1 - 12/02/26**
+
+- Pin ``vivarium-inputs`` below 10.0.0. Version 10 moves the package to the
+  ``vivarium.inputs`` import path.
+
 **0.8.0 - 11/17/26**
 
 - Require ``vivarium-dependencies>=2.0.0``, which raises the floors of this library's
