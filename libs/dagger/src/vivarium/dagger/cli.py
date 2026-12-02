@@ -8,10 +8,10 @@ Command line interface for ``dagger``.
 ``-c/--config`` names either a workflow YAML file (``.yaml`` or ``.yml``) or a Python
 pipeline definition (``path/to/file.py`` or ``package.module``, either optionally
 followed by ``:function``), and the command uses the matching frontend. A YAML workflow
-runs through Jobmon as :doc:`/dagger` describes. A pipeline definition is run, previewed,
-forced, shown or drawn as :doc:`/python_pipelines` describes; ``run`` and ``force`` run its
-steps through Jobmon, or in this process with ``--local``. In this alpha every step of a
-definition runs on every run.
+runs through Jobmon as :doc:`/reference/yaml_runner` describes. A pipeline definition is
+run, previewed, forced, shown or drawn as :doc:`/reference/commands` describes; ``run``
+and ``force`` run its steps through Jobmon, or in this process with ``--local``. In this
+alpha every step of a definition runs on every run.
 
 .. click:: vivarium.dagger.cli:dagger
    :prog: dagger

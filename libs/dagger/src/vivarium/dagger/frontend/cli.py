@@ -14,8 +14,9 @@ runs or previews that snapshot as the verbs of :mod:`~vivarium.dagger.frontend.e
 do, prints its steps, or writes their graph, so it uses exactly the steps it checked.
 A run or a force goes through the Jobmon bridge unless ``local`` is set; Jobmon is then
 checked before anything is written and imported only when the bridge runs the workflow,
-so a preview and a local run never import it. :doc:`/python_pipelines` shows an example
-of each command and describes the exit status and how each error is reported. The
+so a preview and a local run never import it. The user guide (:doc:`/user_guide/inspecting`,
+:doc:`/user_guide/running`) shows an example of each command and describes how each error
+is reported, and :doc:`/reference/commands` gives the exit status. The
 preview plan and the steps that ``dagger show`` prints go to standard output, as do
 pytask's progress table and failure reports.
 The command's own messages and tracebacks go to standard error, and so does pytask's
