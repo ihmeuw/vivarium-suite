@@ -6,7 +6,8 @@ Troubleshooting
 
 This page covers problems that people meet when they run a pipeline definition with
 ``dagger``, most of them in a run through Jobmon. Each section gives what you see, why
-it happens, and what to do. :doc:`python_pipelines` describes the commands. This
+it happens, and what to do. :ref:`running_a_pipeline` and
+:ref:`running_through_jobmon` describe the commands. This
 version is an alpha: every step that a step method adds runs on every ``dagger run``
 and ``dagger force``, and after a failure or an interruption the next run runs every
 such step again. :ref:`what_the_alpha_does` says what this means. Long
@@ -108,7 +109,7 @@ To avoid a stop, and to recover from one:
 - Start ``dagger`` in an allocation that lasts longer than the whole workflow,
   including the time its steps wait in the Slurm queue, plus five minutes.
 - Run a long build in a batch job, and start ``dagger`` there with ``exec``, as
-  :doc:`python_pipelines` shows under "Running through Jobmon".
+  :ref:`running_through_jobmon` shows.
 - For an interactive run, start ``tmux`` or ``screen`` on the login node and run
   ``srun`` inside it, so that a dropped connection to the login node does not end the
   session. In the ``srun`` shell, start ``dagger`` with ``exec``. The session then ends
@@ -168,8 +169,8 @@ before it submits the steps.
 
 Put the ``Pipeline``'s output root, or its ``state=``, on storage that every compute
 node can read and write, such as a team share. The inputs, and the directory of the
-definition's modules, must be readable from every node too (see "Running through
-Jobmon" in :doc:`python_pipelines`). Then run again. The state left under ``/tmp`` is of
+definition's modules, must be readable from every node too (see
+:ref:`running_through_jobmon`). Then run again. The state left under ``/tmp`` is of
 no use, and you can delete it. A run with ``--local`` runs every step in the ``dagger``
 process, so it works with a root on ``/tmp``.
 
@@ -354,8 +355,7 @@ The step's output in pytask's report ends with:
    vivarium.artifact.artifact.ArtifactException: metadata.locations already in artifact.
 
 ``dagger`` does not remove a step's outputs before the step runs, so the command must
-write every output on every run (see "Steps that run a command" in
-:doc:`python_pipelines`). ``vivarium.artifact.Artifact`` opens an existing file and
+write every output on every run (see :ref:`command_steps`). ``vivarium.artifact.Artifact`` opens an existing file and
 keeps its keys, and its ``write`` refuses a key that the file already holds. The command
 therefore finds the artifact from the earlier run and fails on the first key it writes
 again. In the alpha a command step runs on every run, so this happens on the second run
@@ -427,8 +427,8 @@ When the step ran and failed, pytask's report for the step starts with
 ``Step '<name>' failed on its compute node.``, then gives the traceback from the node,
 which starts in the step's own code, and the last 64 KiB of what the step printed.
 ``dagger``'s line for the step gives the error's type and message, or, for a command
-step, the command's exit status, as described under "When a step fails" in
-:doc:`python_pipelines`.
+step, the command's exit status, as described under
+:ref:`when_a_step_fails`.
 
 When the step left no result, the report says why, with the step's Jobmon task status
 and the workflow's id. ``dagger``'s line for the step usually starts with
@@ -477,5 +477,5 @@ in the newest run:
 With the workflow id, Jobmon shows each step as a task named after the step:
 ``jobmon workflow tasks -w <id> -l 100`` lists the tasks and their statuses, and
 Jobmon's GUI shows each task's attempts. For a simulation step, ``dagger``'s line names
-the directory of psimulate's worker logs, as described under "When a step fails" in
-:doc:`python_pipelines`.
+the directory of psimulate's worker logs, as described under
+:ref:`when_a_step_fails`.

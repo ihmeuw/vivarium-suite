@@ -17,7 +17,7 @@ resume as a single unit. For a single parallel simulation with no surrounding
 steps, use ``psimulate`` from the ``vivarium-psimulate`` package directly.
 
 This page covers workflow YAML files. ``dagger`` also runs a Python pipeline
-definition, chosen by the same ``-c`` option; :doc:`python_pipelines` describes that.
+definition, chosen by the same ``-c`` option; :ref:`command_reference` describes that.
 
 ``dagger`` submits its steps through Jobmon, which the ``cluster`` extra
 installs. The ``simulation`` step also needs ``vivarium-psimulate``, which the

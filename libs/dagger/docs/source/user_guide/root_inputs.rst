@@ -168,13 +168,13 @@ Worked example
 This example is illustrative: the location name and the numbers are made up. The
 inputs root holds one location's coverage file:
 
-.. literalinclude:: ../../tests/frontend/location_inputs_example/inputs/example_location/primary/coverage.csv
+.. literalinclude:: ../../../tests/frontend/location_inputs_example/inputs/example_location/primary/coverage.csv
    :caption: inputs/example_location/primary/coverage.csv
 
 The definition declares the file, checks the location inputs, and adds one step per
 location that reads it:
 
-.. literalinclude:: ../../tests/frontend/location_inputs_example/pipeline.py
+.. literalinclude:: ../../../tests/frontend/location_inputs_example/pipeline.py
    :language: python
    :caption: pipeline.py
 

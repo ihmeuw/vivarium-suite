@@ -1274,12 +1274,12 @@ def test_an_operator_fixes_a_failed_step_and_reruns(tmp_path: Path) -> None:
 
 
 def test_every_command_in_the_docs_page_exits_zero(tmp_path: Path) -> None:
-    """Each '$ dagger ...' line in docs/source/python_pipelines.rst, run in order under FakeJobmon with SLURM_JOB_ID unset on a copy of tests/frontend/pipeline_example/pipeline.py in tmp_path, exits 0; the page shows at least one example of run, preview and force, and at least one run without --local, which binds a plan."""
-    page = Path(__file__).parents[2] / "docs" / "source" / "python_pipelines.rst"
+    """Each '$ dagger ...' line on the user guide's pages inspecting.rst, running.rst and jobmon.rst, run in that order under FakeJobmon with SLURM_JOB_ID unset on a copy of tests/frontend/pipeline_example/pipeline.py in tmp_path, exits 0; the pages show at least one example of run, preview and force, and at least one run without --local, which binds a plan."""
     prompt = "$ dagger "
     commands = [
         line.strip().removeprefix(prompt)
-        for line in page.read_text().splitlines()
+        for page in ("inspecting.rst", "running.rst", "jobmon.rst")
+        for line in (_USER_GUIDE / page).read_text().splitlines()
         if line.strip().startswith(prompt)
     ]
     shutil.copy(Path(__file__).parent / "pipeline_example" / "pipeline.py", tmp_path)
@@ -1295,7 +1295,7 @@ def test_every_command_in_the_docs_page_exits_zero(tmp_path: Path) -> None:
     words = [shlex.split(command) for command in commands]
     assert {"run", "preview", "force"} <= {command[0] for command in words}
     assert any(command[0] == "run" and "--local" not in command for command in words)
-    assert jobmon.plans, "no command on the page bound a plan"
+    assert jobmon.plans, "no command on the pages bound a plan"
 
 
 # Review fixes (round 2)
@@ -2600,8 +2600,8 @@ def test_the_notebook_example_runs_with_dagger_run_local(tmp_path: Path) -> None
 
 
 def test_the_docs_page_shows_each_code_cell_of_the_notebook_example() -> None:
-    """Each code cell of tests/frontend/notebook_example/summarize.ipynb appears on docs/source/python_pipelines.rst verbatim, indented by three spaces as in a code block."""
-    page = _DOCS_PAGE.read_text()
+    """Each code cell of tests/frontend/notebook_example/summarize.ipynb appears on docs/source/user_guide/steps/notebook.rst verbatim, indented by three spaces as in a code block."""
+    page = (_USER_GUIDE / "steps" / "notebook.rst").read_text()
     notebook = json.loads((_NOTEBOOK_EXAMPLE / "summarize.ipynb").read_text())
     sources = [
         "".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code"
@@ -3523,8 +3523,11 @@ def test_show_writes_nothing(tmp_path: Path) -> None:
     assert changed_files(before, snapshot_files(state)) == []
 
 
-_DOCS_PAGE = Path(__file__).parents[2] / "docs" / "source" / "python_pipelines.rst"
-"""The docs page on Python pipelines, which shows the examples' samples and notebook cells."""
+_USER_GUIDE = Path(__file__).parents[2] / "docs" / "source" / "user_guide"
+"""The folder of the docs' user guide pages."""
+
+_DOCS_PAGE = _USER_GUIDE / "inspecting.rst"
+"""The docs page on preview, show and graph, which shows the samples of show and graph."""
 
 _DOCS_ROOT = "/home/user/model"
 """The folder the docs page shows the example's paths under."""

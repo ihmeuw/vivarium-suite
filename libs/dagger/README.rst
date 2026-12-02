@@ -17,7 +17,7 @@ workflow on a Slurm cluster. ``dagger`` also runs a workflow described in a YAML
 (see `Workflows in a YAML file`_ below).
 
 This version is an alpha that runs every step on every run, as
-`What the alpha does <https://vivarium-dagger.readthedocs.io/en/latest/python_pipelines.html#what-the-alpha-does>`_
+`What the alpha does <https://vivarium-dagger.readthedocs.io/en/latest/concepts/alpha.html>`_
 explains.
 
 **Supported Python versions: 3.11, 3.12, 3.13**
@@ -131,7 +131,7 @@ run on a compute node in an allocation that lasts for the whole workflow:
     srun -A proj_example -p all.q -c 1 --mem 4G -t 24:00:00 --pty bash
     dagger run -c pipeline.py -P proj_example
 
-`Running a Python pipeline <https://vivarium-dagger.readthedocs.io/en/latest/python_pipelines.html>`_
+`The user guide <https://vivarium-dagger.readthedocs.io/en/latest/user_guide/defining_a_pipeline.html>`_
 describes each step method, each command and what happens when a step fails.
 
 Workflows in a YAML file
