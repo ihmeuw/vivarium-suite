@@ -1,6 +1,6 @@
 ---
 name: team-conventions
-description: SimSci Engineering team conventions for everyday git/Jira/PR mechanics — branch naming from a MIC ticket, interacting with Jira, opening a PR with the repo's `.github/pull_request_template.md` via the GitHub MCP, flagging the PR for team review in `#vivarium_dev`, and refreshing its test summaries. Use it before every push to a branch (`git push`, a force-push, or a GitHub MCP push), because a push leaves the PR's test summaries stale, and whenever the user asks to "make a branch", "name this branch", "create a ticket", "write a Jira ticket", "point this ticket", "open a PR", "flag a PR for review", "post my PR", "refresh the test summaries", or anything similar where the team convention is the answer.
+description: SimSci Engineering team conventions for everyday git/Jira/PR mechanics — branch naming from a MIC ticket, interacting with Jira, opening a PR with the repo's `.github/pull_request_template.md` via the GitHub MCP and linking it from its Jira ticket, flagging the PR for team review in `#vivarium_dev`, and refreshing its test summaries. Use it before every push to a branch (`git push`, a force-push, or a GitHub MCP push), because a push leaves the PR's test summaries stale, and whenever the user asks to "make a branch", "name this branch", "create a ticket", "write a Jira ticket", "point this ticket", "open a PR", "flag a PR for review", "post my PR", "refresh the test summaries", or anything similar where the team convention is the answer.
 ---
 
 # SimSci Engineering team conventions
@@ -129,6 +129,13 @@ Use the GitHub MCP `create_pull_request` tool and the repo's PR template — not
 
 4. If the GitHub MCP is unavailable, `gh pr create --draft` with the body passed via a HEREDOC is the fallback method.
 5. Once the PR exists, post its test summaries by §6.
+6. Once the PR exists, add a comment with the PR's link to its MIC ticket. Do this without asking. The ticket is the one in the PR body's *JIRA issue* line. If the PR has no such line, use the key in the branch name (§1). If the PR names more than one ticket, comment on each one. If no ticket can be found, ask the user which ticket to use.
+
+   ```
+   mcp__plugin_simsci_jira__add_comment(issue_key="MIC-####", body="PR: https://github.com/ihmeuw/<repo>/pull/<number>")
+   ```
+
+   The body is Jira wiki markup, and a bare URL renders as a link. Comment only when a new PR is opened. A push to an existing PR does not get a new comment. If the comment fails, tell the user and give them the PR link to add by hand.
 
 ## 4. Flagging a PR for review
 
