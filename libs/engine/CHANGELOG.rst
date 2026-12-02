@@ -1,4 +1,4 @@
-**6.2.0 - 12/01/26**
+**6.2.0 - 12/02/26**
 
 - Raise a ``PopulationError`` when a population initializer creates a column it did
   not register
