@@ -16,6 +16,19 @@ definition on every run, as :ref:`what_the_alpha_does` describes.
 the cluster (see :ref:`dagger <dagger>`). The YAML runner is supported and gets no new
 features.
 
+Where to start
+--------------
+
+- :ref:`quickstart` writes a small pipeline, runs it on your own machine, and looks at
+  what the run wrote.
+- The user guide describes each part of the work: :ref:`pipeline_definitions`, the
+  :ref:`step_types`, :doc:`user_guide/root_inputs`, :ref:`inspecting_a_pipeline`,
+  :ref:`running_a_pipeline`, :ref:`running_through_jobmon`, and
+  :ref:`troubleshooting`.
+- :ref:`what_the_alpha_does` says what this version leaves out.
+- The reference has :ref:`the command and its options <command_reference>`, the
+  :ref:`YAML runner <dagger>`, and the :doc:`Python API <api_reference/index>`.
+
 It is one of the libraries in the
 `vivarium-suite <https://github.com/ihmeuw/vivarium-suite>`_ monorepo, maintained
 by the Institute for Health Metrics and Evaluation's Simulation Science team.
@@ -24,6 +37,13 @@ by the Institute for Health Metrics and Evaluation's Simulation Science team.
    :hidden:
 
    self
+
+.. toctree::
+   :hidden:
+   :maxdepth: 2
+   :caption: Tutorials
+
+   tutorials/quickstart
 
 .. toctree::
    :hidden:

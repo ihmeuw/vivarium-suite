@@ -28,6 +28,69 @@ instead. ``dagger preview`` never runs anything and never uses Jobmon.
 :ref:`troubleshooting` covers problems that people meet in a run, most of them in a
 run through Jobmon.
 
+Commands
+--------
+
+Each command takes ``-c/--config``, except ``dagger restart``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Command
+     - What it does
+   * - ``dagger run -c DEFINITION``
+     - Runs every step, or with ``--until`` only the named steps and the steps they
+       depend on. See :ref:`running_steps`.
+   * - ``dagger force -c DEFINITION STEP...``
+     - Runs each named step, with every other step that is out of date. See
+       :ref:`forcing_a_step`.
+   * - ``dagger preview -c DEFINITION``
+     - Shows which steps a run would execute, and why. Runs nothing. See
+       :ref:`previewing_a_run`.
+   * - ``dagger show -c DEFINITION [STEP]...``
+     - Prints what each step, or each named step, reads, writes and runs. See
+       :ref:`showing_a_definition`.
+   * - ``dagger graph -c DEFINITION FILE``
+     - Draws the steps and the files between them to ``FILE``. See
+       :ref:`drawing_a_graph`.
+   * - ``dagger run -c WORKFLOW.yaml``
+     - Runs a workflow YAML file through Jobmon. See :ref:`dagger`.
+   * - ``dagger restart RESULTS_DIRECTORY``
+     - Continues a YAML workflow from its output directory. See :ref:`dagger`.
+
+Options for a pipeline definition
+---------------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 55
+
+   * - Option
+     - Commands
+     - Meaning
+   * - ``-c, --config``
+     - all five
+     - The definition: ``path/to/file.py`` or ``package.module``, optionally followed
+       by ``:function``. See :ref:`pipeline_definitions`.
+   * - ``--until STEP``
+     - ``run``, ``preview``
+     - Use only ``STEP`` and the steps it depends on. Repeat it to name more steps.
+   * - ``--local``
+     - ``run``, ``force``
+     - Run the steps in this process. Without it, they run through Jobmon.
+   * - ``-P, --project``
+     - ``run``, ``force``
+     - For a run through Jobmon, the project of every step that does not set its own.
+       See :ref:`compute_resources`.
+   * - ``-q, --queue``
+     - ``run``, ``force``
+     - For a run through Jobmon, the queue of every step that does not set its own.
+   * - ``-m, --max-attempts``
+     - ``run``, ``force``
+     - For a run through Jobmon, how many times Jobmon tries each step. The default
+       is 2.
+
 .. _exit_status:
 
 Exit status
