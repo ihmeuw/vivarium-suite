@@ -1,4 +1,4 @@
-**4.16.0 - 11/18/26**
+**4.16.0 - 12/02/26**
 
 - Add a ``uv_lock`` option to ``reusable_pipeline`` that builds each Python version's
   environment from the repo's ``uv.lock`` with ``uv sync --locked --no-editable``, using

@@ -1,4 +1,4 @@
-**0.34.0 - 11/18/26**
+**0.34.0 - 12/02/26**
 
 - ``environments``: add a first section for repos with a committed ``uv.lock``, which use
   the checkout's ``.venv`` through ``make build-env`` or ``uv sync --locked``

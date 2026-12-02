@@ -1,4 +1,4 @@
-**5.2.0 - 11/18/26**
+**5.2.0 - 12/02/26**
 
 - Accept ``.venv`` as the project venv in the current directory in ``resolve_env_prefix``
 - Read the psimulate Slack token from the team config file when

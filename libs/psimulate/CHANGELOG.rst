@@ -1,4 +1,4 @@
-**1.1.6 - 11/18/26**
+**1.1.6 - 12/02/26**
 
 - Read the installed packages with ``importlib.metadata`` in ``pip_env.validate``, so
   psimulate runs from a venv without ``pip``. Names are compared in normalized form, so
