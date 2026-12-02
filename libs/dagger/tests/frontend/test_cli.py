@@ -1298,6 +1298,38 @@ def test_every_command_in_the_docs_page_exits_zero(tmp_path: Path) -> None:
     assert jobmon.plans, "no command on the pages bound a plan"
 
 
+def test_the_quickstart_runs_as_its_page_shows(tmp_path: Path) -> None:
+    """Each '$ dagger ...' line of docs/source/tutorials/quickstart.rst, run in order in tmp_path on a copy of tests/frontend/pipeline_example/pipeline.py, exits 0; the first preview and 'dagger show' print the page's two samples, with the sample's folder replaced by tmp_path; the run folder holds the three files the page lists, summary.csv holds the page's two lines, and graph.mmd is the sample of the page on preview, show and graph."""
+    page = (_USER_GUIDE.parent / "tutorials" / "quickstart.rst").read_text()
+    prompt = "$ dagger "
+    commands = [
+        line.strip().removeprefix(prompt)
+        for line in page.splitlines()
+        if line.strip().startswith(prompt)
+    ]
+    _copy_pipeline_example(tmp_path)
+    printed: dict[str, str] = {}
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(tmp_path)
+        for command in commands:
+            result = _dagger(*shlex.split(command))
+            assert result.exit_code == 0, f"$ dagger {command}\n{_describe(result)}"
+            printed.setdefault(shlex.split(command)[0], result.stdout)
+
+    assert printed["preview"] == _literal_block(page, "first run, it prints::")
+    show = _literal_block(page, f"``{_DOCS_ROOT}``, it prints::")
+    assert printed["show"] == show.replace(_DOCS_ROOT, str(tmp_path.resolve()))
+    run = tmp_path / "output" / "example"
+    assert sorted(path.name for path in run.iterdir()) == [
+        "adults.parquet",
+        "population.parquet",
+        "summary.csv",
+    ]
+    assert (run / "summary.csv").read_text() == "adults\n70\n"
+    assert (tmp_path / "graph.mmd").read_text() == _graph_docs_sample()
+
+
 # Review fixes (round 2)
 
 
