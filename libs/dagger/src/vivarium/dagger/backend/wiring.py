@@ -62,6 +62,10 @@ class FileRegistry:
     root_inputs
         Source files the pipeline consumes but does not produce, keyed by the same
         logical key an input names. Resolved to a file node when the file exists.
+    repository_root
+        The pipeline's repository root, or ``None``. With the output root, it gives each
+        node its name in ``pytask.lock`` (see
+        :func:`~vivarium.dagger.backend.nodes.saved_name`).
     """
 
     def __init__(
@@ -69,8 +73,14 @@ class FileRegistry:
         output_root: Path | str,
         run_name: str,
         root_inputs: Mapping[FileKey, Path | str] | None = None,
+        *,
+        repository_root: Path | str | None = None,
     ) -> None:
-        self._run_dir = Path(output_root).resolve() / run_name
+        self._output_root = Path(output_root).resolve()
+        self._repository_root = (
+            None if repository_root is None else Path(repository_root).resolve()
+        )
+        self._run_dir = self._output_root / run_name
         self._root_inputs = {key: Path(p).resolve() for key, p in (root_inputs or {}).items()}
         self._producers: dict[FileKey, PathNode] = {}
         # Seed the collision guard with root-input paths so an output cannot land on
@@ -78,6 +88,11 @@ class FileRegistry:
         self._key_by_path: dict[Path, FileKey] = {
             path: key for key, path in self._root_inputs.items()
         }
+
+    @property
+    def saved_name_roots(self) -> dict[str, Path | None]:
+        """The resolved repository root and output root, as keyword arguments of a node."""
+        return {"repository_root": self._repository_root, "output_root": self._output_root}
 
     def path_for(self, key: FileKey) -> Path:
         """Return the resolved path a produced ``key`` resolves to for this run."""
@@ -157,7 +172,7 @@ class FileRegistry:
         resolved = self.check_output(key)
         node = self._producers.get(key)
         if node is None:
-            node = file_node(resolved)
+            node = file_node(resolved, **self.saved_name_roots)
             self._producers[key] = node
             self._key_by_path[resolved] = key
         return node
@@ -195,7 +210,7 @@ class FileRegistry:
         resolved = self._claim_output_path(key)
         node = self._producers.get(key)
         if node is None:
-            directory = run_directory_node(resolved, sentinel)
+            directory = run_directory_node(resolved, sentinel, **self.saved_name_roots)
             self._producers[key] = directory
             self._key_by_path[resolved] = key
             return directory
@@ -266,7 +281,7 @@ class FileRegistry:
                     f"input {key!r} is unresolved: declared as a root input but no file "
                     f"at {source}."
                 )
-            return file_node(source)
+            return file_node(source, **self.saved_name_roots)
         known = sorted({*self._producers, *self._root_inputs})
         hint = _closest_key(key, known)
         ending = f"Did you mean {hint!r}?" if hint is not None else _registered_keys(known)

@@ -20,9 +20,9 @@ stays in the scratch directory until the step runs again.
 
 The command, including every option and path, is hashed with the step, so a changed
 option marks the step stale. The spec and branches files are declared inputs, so an edit
-to either marks it stale too. Code identity defaults to always-stale, as for
-:func:`~vivarium.dagger.frontend.python_step.python_step`, so in this cut a simulation
-step re-runs on every build.
+to either marks it stale too. Code identity defaults to always-stale, so a simulation
+step re-runs on every build until its code identity starts at the components that its
+model specification names.
 """
 
 import difflib
@@ -40,7 +40,12 @@ from vivarium.dagger.backend.build import (
     COLLECT_SIMULATION_VARIABLE,
     describe_exit,
 )
-from vivarium.dagger.backend.nodes import RunDirectoryNode, file_node
+from vivarium.dagger.backend.nodes import (
+    RunDirectoryNode,
+    file_node,
+    parameters_node,
+    saved_names,
+)
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.frontend._collect_simulation import (
@@ -246,8 +251,8 @@ def simulation_step(
 
     try:
         inputs: dict[str, PathNode] = {
-            _SPEC_INPUT: file_node(spec_path),
-            _BRANCHES_INPUT: file_node(branches_path),
+            _SPEC_INPUT: file_node(spec_path, **registry.saved_name_roots),
+            _BRANCHES_INPUT: file_node(branches_path, **registry.saved_name_roots),
         }
         artifact_path: Path | None = None
         if artifact is not None:
@@ -258,15 +263,20 @@ def simulation_step(
     except WiringError as error:
         raise WiringError(f"Step {step!r}: {error}") from None
     command = _psimulate_command(spec_path, branches_path, artifact_path, run_dir, options)
-    # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # TODO(MIC-7759): a simulation step's code identity starts at the components that its
+    # model specification names (the specification reader); until then code_id defaults
+    # to always-stale.
+    task_outputs = {_RUN_OUTPUT: run_node}
     return Task(
         name=step,
         run=command,
         inputs=inputs,
-        outputs={_RUN_OUTPUT: run_node},
+        outputs=task_outputs,
         resources={} if resources is None else resources,
         env=env,
+        parameters=parameters_node(
+            step, inputs=saved_names(inputs), outputs=saved_names(task_outputs)
+        ),
     )
 
 

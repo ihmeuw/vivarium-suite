@@ -277,7 +277,7 @@ def run(
         instead of :class:`StepFailed`, although the steps that had not finished are
         reported as failed.
     PipelineError
-        If ``jobmon=True`` is given but the bridge's pytask plugin is not registered,
+        If dagger's pytask plugin is not registered,
         ``only`` or ``force`` names a step that is not in the pipeline, the run goes
         through Jobmon and some step would have no project, ``force`` is given and
         ``pytask.lock`` is not a lockfile pytask accepts, the backend rejects the tasks
@@ -342,8 +342,9 @@ def _run(
 ) -> dict[str, TaskOutcome]:
     """Build the snapshot ``pipeline``, as :func:`run` describes."""
     _check_unique_steps(pipeline)
+    # build checks this too, but only after ``force`` has removed lockfile entries.
     try:
-        check_bridge_registered(build_kwargs)
+        check_bridge_registered()
     except ValueError as error:
         raise PipelineError(str(error)) from error
     selected = None if only is None else _resolve(pipeline, only)
@@ -398,11 +399,11 @@ def preview(
     that snapshot, so a step added to ``pipeline`` afterwards is not in this plan. Each
     reason's ``node`` is relabeled. A file the pipeline's registry knows reads
     ``file '<key>'`` (``run directory '<key>'`` for a simulation's run directory), a
-    step's code identity reads ``code of '<step>'``, a step's command reads
-    ``command of '<step>'``, and a step name reads ``step '<step>'``. Any other node
-    keeps pytask's name, which for a file is its path. The registry knows only the
-    pipeline's root inputs and the outputs of steps added with the step methods, so
-    each output of a step added with
+    step's code identity reads ``code of '<step>'``, a step's parameters node reads
+    ``parameters of '<step>'``, a step's command reads ``command of '<step>'``, and a
+    step name reads ``step '<step>'``. Any other node keeps pytask's name, which for a
+    file is its path. The registry knows only the pipeline's root inputs and the outputs
+    of steps added with the step methods, so each output of a step added with
     :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`, and each of its inputs
     whose key the pipeline does not know, is named by path.
 
@@ -422,8 +423,9 @@ def preview(
     Raises
     ------
     PipelineError
-        If ``only`` names a step that is not in the pipeline, the backend rejects the
-        tasks, or pytask cannot collect or plan them, as for :func:`run`. When the
+        If dagger's pytask plugin is not registered, ``only`` names a step that is not in
+        the pipeline, the backend rejects the tasks, or pytask cannot collect or plan
+        them, as for :func:`run`. When the
         backend raises :class:`~vivarium.dagger.backend.preview.PlanFailed`, the
         error's ``exit_code`` is that error's; otherwise it is ``None``.
     TypeError
@@ -654,6 +656,8 @@ def _labels(pipeline: _PipelineSnapshot) -> dict[str, str]:
         labels[task.name] = f"step {task.name!r}"
         if task.code_id is not None:
             labels[task.code_id.name] = f"code of {task.name!r}"
+        if task.parameters is not None:
+            labels[task.parameters.name] = f"parameters of {task.name!r}"
         if isinstance(task.run, str):
             labels[f"{task.name}::{COMMAND_KEY}"] = f"command of {task.name!r}"
         if registry is None:

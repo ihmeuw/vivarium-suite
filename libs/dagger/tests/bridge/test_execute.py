@@ -35,6 +35,7 @@ from vivarium.cluster_tools.core.cluster import interface as cluster_interface
 
 from tests.bridge import step_targets
 from tests.bridge.helpers import (
+    always_stale,
     bound_names,
     failure_of,
     make_dir,
@@ -732,14 +733,15 @@ def test_a_missing_input_that_a_stale_step_writes_does_not_fail_its_step(
 def test_a_missing_input_failure_has_no_chained_error_or_traceback(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """The FAIL report of a step after a stale step whose root input file is missing holds an exception whose message starts with the step's name, with no __cause__, no __context__ and no traceback, and the report's exc_info holds no traceback."""
+    """The FAIL report of a step after a stale step whose root input file is missing holds an exception whose message starts with the step's name and says '<file> is missing', with no __cause__, no __context__ and no traceback, and the report's exc_info holds no traceback."""
     _, tasks = _steps_with_missing_raw(tmp_path, _AFTER_STALE)
 
     session = build(tasks, tmp_path / "state", jobmon=True)
 
     report = report_for(session, "y.parquet")
     error = failure_of(report)
-    assert str(error).startswith("Step 'y.parquet': these inputs do not exist"), error
+    assert str(error).startswith("Step 'y.parquet': "), error
+    assert "raw.parquet is missing" in str(error), error
     assert report.exc_info is not None and report.exc_info[2] is None
     assert error.__traceback__ is None
     assert error.__cause__ is None
@@ -976,9 +978,12 @@ def test_two_builds_use_different_run_directories(
 ) -> None:
     """Two jobmon builds of the same pipeline, one right after the other, leave two run directories, and each build's recipes are only in its own."""
     fx = build_fixture(tmp_path)
+    # Both builds must submit the steps, which a code identity from the harness's
+    # imports could prevent.
+    tasks = always_stale(fx.tasks)
 
-    build(fx.tasks, fx.state, jobmon=True)
-    build(fx.tasks, fx.state, jobmon=True)
+    build(tasks, fx.state, jobmon=True)
+    build(tasks, fx.state, jobmon=True)
 
     used: list[Path] = []
     for plan in fake_jobmon.plans:

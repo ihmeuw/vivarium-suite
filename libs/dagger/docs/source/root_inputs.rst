@@ -26,8 +26,19 @@ and says ``input '<key>' is unresolved: declared as a root input but no file at
 <path>.`` A root input that no step reads is not checked. ``dagger`` does not read the
 file when the definition loads, so any check of its format or columns is the job of
 the function that returns the mapping. After a build, a change to a root input's
-contents makes the steps that read it stale. A step cannot produce a key that is a
-root input; the ``Pipeline`` refuses such an output.
+contents makes the steps that read it stale, also when the new file has the size and
+modification time of the old one. A root input that is deleted after the definition
+loads, or that cannot be read, fails the step that reads it before the step runs, and
+``dagger preview`` shows the step with ``file '<key>' is missing`` or ``file '<key>'
+cannot be read``. A step cannot produce a key that is a root input; the ``Pipeline``
+refuses such an output.
+
+``dagger`` saves each file's state under a name that does not hold the path of the
+repository: ``out:<path>`` for a file under the output root, ``repo:<path>`` for any
+other file under the pipeline's ``repository_root`` when one is set, and the absolute
+path for any other file. A second checkout of the repository at another path, with equal files and the same
+output root, therefore runs no step again. A file outside both roots is saved under its
+absolute path, so the steps that read it run again if the file moves.
 
 Call any function that returns the mapping inside the definition's ``pipeline()``
 function, not at the top level of the definition's module. In a run through Jobmon, the

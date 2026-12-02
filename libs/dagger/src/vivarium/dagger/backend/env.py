@@ -18,6 +18,9 @@ from pathlib import Path
 VENV_DIR_NAME = ".venv"
 """Directory under the current working directory searched for a venv of the requested name."""
 
+_CONDA_TIMEOUT = 60
+"""How many seconds ``conda env list`` has to answer."""
+
 
 def resolve_env_prefix(env: str) -> str:
     """Resolve an environment name or path to its absolute filesystem prefix.
@@ -50,7 +53,8 @@ def resolve_env_prefix(env: str) -> str:
         unknown ``~user``, or a parent directory that cannot be searched), a name whose
         local venv cannot be checked, a name that no lookup resolves, or a name whose conda
         lookup fails. Every message names ``env``; a failed conda lookup says whether
-        ``CONDA_EXE`` could not be run, exited with a non-zero status (with conda's own
+        ``CONDA_EXE`` could not be run, did not finish within 60 seconds, exited with a
+        non-zero status (with conda's own
         reason when it gives one), or printed output that is not JSON.
     """
     if os.sep in env or env.startswith("~"):
@@ -147,8 +151,16 @@ def _find_conda_env(env: str) -> Path | None:
     listing = f"'{conda_exe} env list --json'"
     try:
         result = subprocess.run(
-            [conda_exe, "env", "list", "--json"], check=True, capture_output=True, text=True
+            [conda_exe, "env", "list", "--json"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=_CONDA_TIMEOUT,
         )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(
+            f"{failed} because {listing} did not finish within {_CONDA_TIMEOUT} s."
+        ) from error
     except OSError as error:
         raise RuntimeError(
             f"{failed} because CONDA_EXE {conda_exe!r} could not be run ({error})."

@@ -62,7 +62,9 @@ reads a file that no step produces through the pipeline's root inputs (see
 :doc:`root_inputs`). A step's outputs go under ``<output root>/<run name>``. The
 pipeline's root, the directory that holds its pytask state, is
 ``<output root>/.dagger/<run name>``, so two runs with different run names under one
-output root keep separate state. Pass ``state=`` to the
+output root keep separate state. The state is pytask's configuration file, its lockfile
+``pytask.lock``, its cache of file hashes, and the run lock; a build through Jobmon adds
+``.pytask/jobmon``; ``dagger`` writes no ``pytask.sqlite3``. Pass ``state=`` to the
 ``Pipeline`` to put the root somewhere else; it must be an absolute path, so that the
 state does not depend on the directory ``dagger`` is run from. Building the output root
 from the definition file's own location, as the example below does, keeps the outputs
@@ -95,23 +97,36 @@ Previewing a run
 
 ``dagger preview`` runs nothing and writes no output. It prints one line per step, in
 the order pytask would run them. A step that would run is printed as ``run <step>``,
-followed by pytask's reasons, separated by semicolons. A step that would not run is
-printed as ``skip <step>``, followed by why: ``unchanged``, or ``not selected`` when
-``--until`` leaves it out. A last line, such as ``2 of 3 steps would run.``, counts
-the steps that would run. Each reason names a file by its key, a step's code as
-``code of '<step>'``, and a step as ``step '<step>'``, never by a file path. For this
-example, before its first run, the output starts like this::
+followed by pytask's reasons, separated by semicolons; a reason for a step's code can end
+with a detail in parentheses (see `What a Python step's code is`_). A step that would not
+run is printed as ``skip <step>``, followed by why: ``unchanged``, or ``not selected``
+when ``--until`` leaves it out. A last line, such as ``2 of 3 steps would run.``, counts
+the steps that would run. Apart from the detail described below, each reason names a file
+by its key, a step's code as ``code of '<step>'``, a step's parameters as ``parameters of
+'<step>'``, and a step as ``step '<step>'``, never by a file path. For this example,
+before its first run, the output starts like this::
 
-    run  population: code of 'population' has no recorded state; step 'population' has no recorded state; file 'population.parquet' is missing
+    run  population: parameters of 'population' has no recorded state; code of 'population' has no recorded state; step 'population' has no recorded state; file 'population.parquet' is missing
     run  adults: step 'population' would run first
+
+Every step also runs again when its definition changes: when an argument is given another
+file (including when a root input's key is pointed at another file), an input is added or
+removed, or a product is renamed. ``dagger preview`` then shows ``parameters of '<step>'
+changed`` as the step's reason.
 
 ``dagger preview`` also takes ``--until``, and plans only the steps that ``dagger run``
 would run with the same option.
 
+A file that a step reads or writes and that does not exist is shown as ``file '<key>' is
+missing``, and one that exists but cannot be read, such as a directory or a file without
+read permission, as ``file '<key>' cannot be read``. The preview still completes. A build
+fails a step that reads such a file before the step runs, and fails a step that leaves
+such an output after it runs.
+
 pytask's own output is not shown while ``dagger preview`` plans. If pytask stops the plan
 for a reason other than the errors listed under `Errors in a definition or a command`_,
-for example because a step's input file is missing, ``dagger`` writes pytask's output to
-standard error, followed by a line naming pytask's exit code, and exits with status 1.
+``dagger`` writes pytask's output to standard error, followed by a line naming pytask's
+exit code, and exits with status 1.
 
 Running steps
 -------------
@@ -133,9 +148,10 @@ example it runs ``population`` and ``adults``, and ``summary.csv`` is not writte
    $ dagger run -c pipeline.py --local
 
 Without ``--until``, ``dagger run`` runs every stale step. A step whose inputs and code
-are unchanged since it last succeeded is skipped. Every Python step re-runs on
-every build for now, because a step cannot yet declare a fingerprint of its code; until
-it can, this run executes all three steps again.
+are unchanged since it last succeeded is skipped. A Python step's code is the set of
+first-party files that its function imports (see `What a Python step's code is`_). This
+example declares no repository root, so its steps' code cannot be placed and this run
+executes all three steps again.
 
 ``dagger run`` prints pytask's progress table while the steps run.
 
@@ -148,18 +164,124 @@ Forcing a step
 
 ``dagger force`` runs each named step even when it is current, together with every other
 stale step. A step that has never run is run as usual. A step downstream of a forced
-step runs again only if the forced step's output changed. Until a step can declare a
-fingerprint of its code, every Python step is stale on every build, so in this
-example ``adults`` and ``summary`` run as well.
+step runs again only if the forced step's output changed. This example declares no
+repository root, so every Python step in it is stale on every build, and ``adults`` and
+``summary`` run as well.
+
+What a Python step's code is
+----------------------------
+
+A Python step's code identity is the set of first-party files that its function's module
+imports, directly or through other files, each with a hash of its code, together with
+any data file whose path one of those modules passes to a function while it is imported,
+such as ``open`` or ``pandas.read_csv``, when the path is built from the module's own
+location. ``dagger`` computes such a path only from ``__file__`` and string literals with
+``/``, ``.parent``, ``.parents[n]``, ``.joinpath()``, ``.resolve()``, ``.absolute()``,
+``Path()``, ``PurePath()``, ``os.path.join()``, ``os.path.dirname()``, ``str()`` and
+``os.fspath()``, through module-level names assigned once. A data file read only inside a
+function, even one that runs at import, is not part of it. A call that writes a file, such
+as ``open(path, "w")``, is not a read. The files are read, not imported. A comment or a
+formatting edit does not change the hash, and a code edit to any listed file makes the
+step stale. The identity also names the function, so pointing a step at another function
+makes it stale.
+
+First-party code is code under the pipeline's repository root and the source of any
+editable install in the environment ``dagger`` runs in. Name the top directory of the
+repository that holds the pipeline's code when you make the pipeline, for a definition in
+the repository's top directory:
+
+.. code-block:: python
+
+   pipeline = Pipeline(output_root, "baseline", repository_root=Path(__file__).parent)
+
+Without a repository root, only editable installs are first-party. A step's code cannot be
+placed, and the step runs on every build, when its function is not in first-party code,
+when its code imports a file that is neither first-party nor installed, when its code
+builds a data path from its own location that leads outside the first-party code, when a
+first-party package that it imports with ``*`` has an ``__all__`` that is not a literal
+list or tuple of strings, when two different files would get the same name, or when a
+first-party file cannot be read. So does a step whose function is not a plain function at
+a module's top level, such as a lambda, a closure or a callable object, or a function that
+is wrapped after it was defined, such as ``step = cached(lib.make)``. A decorator applied
+where the function is defined, ``@cached`` with ``functools.wraps``, keeps the identity.
+
+Installed packages are not part of the code identity, so upgrading a package such as
+``pandas`` does not make a step stale; force the steps that depend on it.
+
+.. _constructs:
+
+Some code cannot be followed by reading it. A step runs on every build when a file of its
+code under the repository root holds one of these constructs:
+
+- A process start: a call into ``subprocess``, or of ``os.system``, ``os.popen``, or an
+  ``os.exec*``, ``os.spawn*`` or ``os.posix_spawn*`` function.
+- Code that is not written in the file: a call of ``exec`` or ``eval``, also as
+  ``builtins.exec`` and ``builtins.eval``, or of ``importlib.import_module`` or
+  ``__import__`` with a name that is not a literal absolute name. A literal absolute name,
+  as in ``importlib.import_module("pkg.mod")``, is followed as an import.
+- A change to ``sys.path``: a method call that changes it, an assignment to it or into
+  it, or a deletion such as ``del sys.path[0]``.
+- A file read while the file is imported, through ``open()``, ``io.open()``,
+  ``codecs.open()`` or ``Path.open()``, or an ``.open()``, ``.read_text()`` or
+  ``.read_bytes()`` method, whose path ``dagger`` does not compute from the file's own
+  ``__file__``, such as ``open("table.csv")``, an f-string, an unknown name or an
+  ``importlib.resources`` path. The path is an open function's first positional argument
+  or ``file=``, or a method's receiver. An ``.open()`` method is also followed when its
+  first positional argument, as in ``gzip.open(HERE / "f.gz")``, or an argument of a
+  receiver that is a call, as in ``zipfile.ZipFile(HERE / "d.zip").open("data.csv")``, is
+  computed from ``__file__``. A call whose mode only writes, such as ``open(path, "w")``,
+  is not a read.
+- A file that the Python that runs ``dagger`` cannot parse.
+- An import of a simulation builder: ``Simulation``, ``InteractiveContext``,
+  ``SimulationContext`` or ``run_simulation`` from a module whose top-level name starts
+  with ``vivarium``, or an import of ``vivarium.interactive``.
+
+A name imported from one of these modules, such as ``run`` after ``from subprocess import
+run``, and an alias of the module, such as ``sp`` after ``import subprocess as sp``, count
+the same as the full name. A construct counts wherever it is in the file, also inside a
+function that the step does not call, except a file read, which counts only in code that
+runs when the file is imported. Code under ``if TYPE_CHECKING:`` does not count, and
+neither does code in the ``if __name__ == "__main__":`` block of a file other than the one
+that holds the step's function. Only files under the repository root count: the same
+construct in an editable install outside the repository root does not make the step run,
+and a file there that cannot be parsed is listed by the hash of its bytes, with no imports
+followed from it.
+
+``dagger`` reads the whole of the step's code first. ``dagger preview`` then shows the
+first construct, by file name and then by line, in parentheses at the end of the step's
+code reason, with the file, the line and what the line does:
+
+.. code-block:: text
+
+   run  adults: code of 'adults' changed (steps/adults.py:12: starts a process)
+
+``dagger`` does not see a process that installed code starts, or a file that a function
+reads while the step runs.
+
+``dagger`` reads a step's code from the files, not from the running process. In a Python
+process that builds a pipeline more than once, such as a notebook kernel that calls
+:func:`~vivarium.dagger.frontend.execution.run` twice, restart the process after you edit
+code that a step imports. Without a restart, the next build runs the step with the module
+that the process had already imported and records the step as current for the edited file,
+and later builds skip the step although its output came from the old code. ``dagger run``
+starts a new process for each build, and a step that runs through Jobmon imports its code
+on the compute node, so neither is affected.
+
+A file that a module writes while it is imported counts as a file that it reads, unless it
+is written with ``open()`` and a mode that writes, ``write_text()`` or ``write_bytes()``. A
+module that calls ``DataFrame.to_csv()`` or ``gzip.open(path, "wb")`` at import, with a path
+built from its own location, has that file in its code identity, so a change to the
+file's bytes makes the step run again.
 
 Running through Jobmon
 ----------------------
 
 Without ``--local``, ``dagger run`` and ``dagger force`` plan the run in this process and
 then run every stale step as a task of one Jobmon workflow on the Slurm cluster. Each task
-runs one step on a compute node and waits for the steps it depends on. When the workflow
-ends, ``dagger`` records each step's result in the pipeline's state, exactly as a local
-run does, so a later run, with or without ``--local``, skips a step that is current.
+runs one step on a compute node and waits for the steps it depends on. While the workflow
+runs, ``dagger`` records each step's result in the pipeline's state a few seconds after the
+step finishes, exactly as a local run does, and it records any remaining step when the
+workflow ends. A later run, with or without ``--local``, skips a step that is current.
 
 .. code-block:: console
 
@@ -234,9 +356,16 @@ If the ``dagger`` process gets SIGTERM while the workflow runs, as Slurm sends a
 of the allocation's time, it stops waiting for the workflow, records the steps that
 finished, prints ``Interrupted.`` with the Jobmon workflow id, and says that running the
 same command again continues the run. It exits with status 130. The workflow is not
-cancelled, so its jobs that already started can still be running; the next run warns
-about them. If you press Ctrl-C while the workflow runs, Jobmon asks whether to stop;
-if you confirm, the run stops in the same way.
+cancelled, so its jobs that already started can still be running; the next run warns about
+them. If you press Ctrl-C while the workflow runs, Jobmon asks whether to stop; if you
+confirm, the run stops in the same way.
+
+If the ``dagger`` process is killed outright, the steps that it had already recorded stay
+recorded. A step that finished in the last few seconds before the kill was not recorded
+and runs again. The next run skips a recorded step only when it is current. A Python
+step whose code cannot be placed or followed (see `What a Python step's code is`_), and
+every notebook and simulation step, and every command step without a script, is stale on
+every build, so it runs again as well.
 
 Simulation steps
 ----------------
@@ -411,6 +540,8 @@ Each of these exits with status 2 before any step runs:
 - For a run through Jobmon: Jobmon is not installed or cannot run on this host, or a
   step would have no project (see `Running through Jobmon`_). ``-P``, ``-q`` or ``-m``
   given with ``--local`` is refused too.
+- ``dagger``'s pytask plugin is not registered in the environment. Every command then
+  refuses to build or preview. Reinstalling ``vivarium-dagger`` fixes it.
 
 For an error raised by the definition's own code, ``dagger`` prints the traceback with
 the frames of ``vivarium.dagger``, pytask, pluggy, click, and Python's import
@@ -441,14 +572,16 @@ naming its key in ``inputs``, as ``summary`` does with ``adults.parquet``. Each 
 is a separate file, so a ``dagger preview`` reason about one output names it by its
 key, such as ``file 'children.csv' is missing``. In this example the line for ``split``
 shows only ``step 'population' would run first``, because ``population`` is a Python
-step and re-runs on every build for now.
+step whose code this example does not place in a repository root, so it re-runs on every
+build.
 
 A step with one output is named after its key by default. A step with more than one
 output has no default name, so pass ``name=``. An output name must be a valid Python
 identifier, must not be a Python keyword or one of the reserved names ``__code_id__``,
-``__command__``, ``__executed__``, ``__notebook__`` and ``__output__``, and must not be
-the name of one of the step's inputs. These rules, and the rules for each key, are
-checked when the step is added, before any of its keys is registered.
+``__command__``, ``__executed__``, ``__notebook__``, ``__output__``,
+``__parameters__`` and ``__script__``, and must not be the name of one of the step's inputs. These rules,
+and the rules for each key, are checked when the step is added, before any of its keys
+is registered.
 
 If the function returns something other than a dict, a dict with a missing or extra
 name, or a value that is not a DataFrame, the step fails and nothing is saved. The
@@ -493,10 +626,11 @@ replaced by the absolute path of the input or output of that name, quoted for th
 shell, so do not put quotes around a placeholder. The placeholders follow Python's
 :meth:`str.format`, so a literal brace in the command must be doubled: write the shell
 variable ``${VAR}`` as ``${{VAR}}``, and the ``awk`` program ``'{print $1}'`` as
-``'{{print $1}}'``. A placeholder that is not an input or output name is refused when
-the definition is loaded, with the valid names and, when one is close, the closest one.
-The command does not have to use every name. An input that it does not name still runs
-the step after the input's producer and makes the step stale when the input changes.
+``'{{print $1}}'``. A placeholder that is not an input or output name, a parameter name
+or ``{__script__}`` (see below) is refused when the definition is loaded, with the valid
+names and, when one is close, the closest one. The command does not have to use every
+input and output name. An input that it does not name still runs the step after the
+input's producer and makes the step stale when the input changes.
 
 The command runs under ``/bin/sh``, not bash, both with ``--local`` and on a compute
 node. On Ubuntu that is dash. Use POSIX sh syntax only: bash forms such as ``[[ ]]``,
@@ -516,12 +650,57 @@ environment ``dagger`` runs in put first, so that the command finds that environ
 ``python`` before the node's. Name the environment whenever the command needs a tool
 from a particular one, so that both kinds of run find the same tool.
 
-The command, with its paths, is part of the step's state, so a changed command makes
-the step stale. A change to a script that the command runs does not, unless the script
-is an input. Declare the script as a root input and pass it through a placeholder, as
-the example does with ``{script}``. Like a Python step, a command step re-runs on
-every build for now, because a step cannot yet declare a fingerprint of its code; these
-rules apply once it can.
+When the command runs a Python script, name the script with ``script=``, as a path
+relative to the pipeline's ``repository_root``. The command must then contain
+``{__script__}``, which ``dagger`` replaces with the script's absolute path; a step with
+``script=`` whose command does not contain it is refused.
+The script is not an input, so do not declare it as a root input. ``__script__`` cannot
+be the name of an input, an output or a parameter.
+
+``parameters=`` gives a step that has a script its other values. Each one is a string,
+an integer, a float, a boolean or ``None``, and replaces the ``{name}`` of its name in
+the command, quoted for the shell. A value is written with ``str()``, so ``None``,
+``True`` and ``False`` appear as those words, and an empty string as an empty argument:
+
+.. code-block:: python
+
+   pipeline.add_command_step(
+       "python {__script__} {draws} {fit} --location {location} --knots {knots}",
+       script="scripts/fit_model.py",
+       inputs={"draws": "draws"},
+       outputs={"fit": "fit"},
+       parameters={"location": "Kenya", "knots": 5},
+   )
+
+The command must name every parameter, and a parameter cannot have the name of an input
+or an output.
+
+A step that names its script can be skipped. ``dagger`` follows the script's imports as
+it follows those of a Python step's function, with the script's own directory first on
+the search path. The step runs again when one of these changes:
+
+- the code of the script, or of a first-party file that it imports;
+- the command as you wrote it, with its placeholders;
+- the value of a parameter;
+- ``env``, as you wrote it;
+- an input file, or which file an input or an output is.
+
+A changed comment in the script does not make the step run again, and neither does
+another checkout path or output root. When the step has an ``env``, ``dagger`` asks that
+environment's ``python`` for its search path and follows the imports there. If that
+``python`` cannot be started, or the script holds one of
+:ref:`the constructs <constructs>` that ``dagger`` cannot follow, such as a process
+start, the step runs on every build and the preview gives the cause. A changed package
+in the step's environment does not make the step run again.
+
+``dagger`` follows only the named script and the first-party modules that it imports.
+Code that the command runs in any other way, such as a second script named in the
+command, ``python -m`` or a shell pipeline, is not followed, and an edit to it does not
+make the step run. Give such a step no ``script=``, so that it runs on every build, or
+make it a Python step.
+
+A command step with no script runs on every build, because ``dagger`` cannot tell
+whether the code that it runs changed.
 
 Before the command runs, ``dagger`` creates the directory of each output. Outputs from
 an earlier run are not removed first, so the command must write every output on every

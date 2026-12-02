@@ -18,6 +18,7 @@ py:class pathlib._local.Path
 
 # pytask
 py:class _pytask.node_protocols.PNode
+py:class _pytask.node_protocols.PTask
 py:class _pytask.outcomes.ExitCode
 py:class _pytask.nodes.PathNode
 py:class NodePath
@@ -26,5 +27,5 @@ py:class _pytask.outcomes.TaskOutcome
 py:class _pytask.session.Session
 py:exc pytask.ExecutionError
 
-# vivarium.dagger.bridge.payload: the recursive JSON alias is module data, not a class
-py:class vivarium.dagger.bridge.payload.JSONValue
+# vivarium.dagger.runtime.recipe: the recursive JSON alias is module data, not a class
+py:class vivarium.dagger.runtime.recipe.JSONValue

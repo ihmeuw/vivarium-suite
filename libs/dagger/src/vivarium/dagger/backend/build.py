@@ -1,27 +1,38 @@
 """Build shared-representation tasks with pytask."""
 
+import contextlib
 import inspect
 import keyword
-import os
 import signal
-import socket
-import subprocess
-from collections.abc import Iterable, Mapping
+import tempfile
+from collections.abc import Iterable
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any
 
 import pytask
+from _pytask.database_utils import DatabaseSession
 
 from vivarium.dagger.backend.env import resolve_env_bin_path, resolve_env_prefix
 from vivarium.dagger.backend.task import Task, check_unique_task_names
-from vivarium.dagger.bridge.plugin import LOCAL_ONLY_MODES
+from vivarium.dagger.runtime.command import (
+    COLLECT_SIMULATION_SCRIPT,
+    COLLECT_SIMULATION_VARIABLE,
+    run_command_with_bin_path,
+)
 
 CODE_ID_KEY = "__code_id__"
 """Reserved ``depends_on`` key under which a task's ``code_id`` node is attached."""
 
 COMMAND_KEY = "__command__"
 """Reserved ``depends_on`` key under which a command-string ``run`` is attached."""
+
+PARAMETERS_KEY = "__parameters__"
+"""The reserved dependency name under which a task's parameters node is attached."""
+
+SCRIPT_TOKEN = "__script__"
+"""The reserved placeholder that names a script step's script in its command template.
+It is refused as the name of an input, an output or a parameter."""
 
 TASK_KEY = "task"
 """Key under which a pytask task's attributes hold its shared-representation task."""
@@ -30,15 +41,7 @@ SELECTED_MARKER = "dagger_selected"
 """Marker :func:`build` attaches to each task named in its ``selected`` argument."""
 
 BRIDGE_PLUGIN = "vivarium.dagger.bridge.plugin"
-"""The module of the Jobmon bridge's pytask plugin, as its ``pytask`` entry point names it."""
-
-COLLECT_SIMULATION_VARIABLE = "DAGGER_COLLECT_SIMULATION"
-"""Environment variable that gives a simulation step's command the path of its check."""
-
-COLLECT_SIMULATION_SCRIPT = (
-    Path(__file__).resolve().parent.parent / "frontend" / "_collect_simulation.py"
-)
-"""The check a simulation step's command runs, found without importing the frontend."""
+"""The module of dagger's pytask plugin, as its ``pytask`` entry point names it."""
 
 
 class TaskExited(SystemExit):
@@ -92,53 +95,6 @@ def run_command(command: str, env: str | None) -> None:
     """
     bin_path = None if env is None else resolve_env_bin_path(resolve_env_prefix(env))
     run_command_with_bin_path(command, bin_path)
-
-
-def run_command_with_bin_path(command: str, bin_path: str | None) -> None:
-    """Run ``command`` in a shell with the directories in ``bin_path`` first on ``PATH``.
-
-    This is :func:`run_command` after its env is resolved, for a caller that resolved the
-    env elsewhere, such as a compute node running a step the controller planned. The
-    directories are set on the child process's ``PATH``, so they apply to every part of a
-    compound command such as ``a && b``, and no empty entry is added to ``PATH``. The
-    command's environment also sets ``DAGGER_COLLECT_SIMULATION`` to the path of the check
-    that a simulation step's command runs. Output goes to this process's standard output
-    and standard error.
-
-    Parameters
-    ----------
-    command
-        The shell command to run.
-    bin_path
-        Colon-joined directories to put first on ``PATH``, as
-        :func:`~vivarium.dagger.backend.env.resolve_env_bin_path` returns. ``None``
-        runs the command with the current ``PATH``.
-
-    Raises
-    ------
-    FileNotFoundError
-        If the env's own ``bin`` directory, the first in ``bin_path``, does not exist on
-        this host, as when the env was resolved on a controller whose paths a compute node
-        does not have. The command is then not run, so it cannot fall back to a program of
-        the same name later on ``PATH``.
-    subprocess.CalledProcessError
-        If the command exits with a non-zero status.
-    """
-    child_env = {**os.environ, COLLECT_SIMULATION_VARIABLE: str(COLLECT_SIMULATION_SCRIPT)}
-    if bin_path is None:
-        subprocess.run(command, shell=True, check=True, env=child_env)
-        return
-    env_bin = bin_path.split(":")[0]
-    if not os.path.isdir(env_bin):
-        raise FileNotFoundError(
-            f"The env's bin directory {env_bin} does not exist on host "
-            f"{socket.gethostname()}, so the command was not run. A step's env must be at "
-            "the same path on the host that plans the build and on every host that runs "
-            "its steps."
-        )
-    parts = [*bin_path.split(":"), os.environ.get("PATH", "")]
-    path = ":".join(part for part in parts if part)
-    subprocess.run(command, shell=True, check=True, env={**child_env, "PATH": path})
 
 
 def describe_exit(returncode: int) -> str:
@@ -199,7 +155,9 @@ def to_pytask_task(task: Task) -> pytask.TaskWithoutPath:
     """Convert a shared-representation task into a pytask task.
 
     The pytask task depends on ``task.inputs``, on ``task.code_id`` under ``CODE_ID_KEY``,
-    and on a command-string ``run`` under ``COMMAND_KEY``. It produces ``task.outputs``
+    on ``task.parameters``, when it is not ``None``, under ``PARAMETERS_KEY``, and on a
+    command-string ``run`` under ``COMMAND_KEY`` unless ``task.compare_command`` is
+    ``False``. It produces ``task.outputs``
     and keeps ``task`` in its attributes under ``TASK_KEY``. Running it calls a callable
     ``run`` with each loaded input and output by name, or runs a command-string ``run``
     through :func:`run_command` under the task's ``env``. A ``SystemExit`` from either
@@ -217,13 +175,13 @@ def to_pytask_task(task: Task) -> pytask.TaskWithoutPath:
     Raises
     ------
     ValueError
-        If an input or output is named ``CODE_ID_KEY`` or ``COMMAND_KEY``, an output is
-        named ``"return"``, an input and an output share a name, or a callable ``run``
-        has an output name that is not a valid parameter name. The message starts with
-        ``Step '<name>':``.
+        If an input or output is named ``CODE_ID_KEY``, ``COMMAND_KEY``,
+        ``PARAMETERS_KEY`` or ``SCRIPT_TOKEN``, an output is named ``"return"``, an input and an output share
+        a name, or a callable ``run`` has an output name that is not a valid parameter
+        name. The message starts with ``Step '<name>':``.
     """
     for side, names in (("input", task.inputs), ("output", task.outputs)):
-        for key in (CODE_ID_KEY, COMMAND_KEY):
+        for key in (CODE_ID_KEY, COMMAND_KEY, PARAMETERS_KEY, SCRIPT_TOKEN):
             if key in names:
                 raise ValueError(f"Step {task.name!r}: {side} name {key!r} is reserved.")
     if "return" in task.outputs:
@@ -236,6 +194,7 @@ def to_pytask_task(task: Task) -> pytask.TaskWithoutPath:
         """Run ``task`` with its loaded inputs and outputs; raise TaskExited on SystemExit."""
         __tracebackhide__ = True
         kwargs.pop(CODE_ID_KEY, None)
+        kwargs.pop(PARAMETERS_KEY, None)
         try:
             if isinstance(task.run, str):
                 run_command(task.run, task.env)
@@ -256,7 +215,9 @@ def to_pytask_task(task: Task) -> pytask.TaskWithoutPath:
         setattr(_run, "__signature__", inspect.Signature(parameters))
     assert task.code_id is not None  # Task.__post_init__ guarantees a code_id node.
     depends_on: dict[str, pytask.PNode] = {**task.inputs, CODE_ID_KEY: task.code_id}
-    if isinstance(task.run, str):
+    if task.parameters is not None:
+        depends_on[PARAMETERS_KEY] = task.parameters
+    if isinstance(task.run, str) and task.compare_command:
         depends_on[COMMAND_KEY] = pytask.PythonNode(
             name=f"{task.name}::{COMMAND_KEY}",
             value=task.run,
@@ -292,7 +253,7 @@ def build(
     tasks
         Tasks to build.
     root
-        Directory for pytask's configuration, state database, and lockfile; created if
+        Directory for pytask's configuration, lockfile and file-hash cache; created if
         missing.
     selected
         Names of the tasks to run. Each named task gets the ``SELECTED_MARKER`` mark and
@@ -302,7 +263,11 @@ def build(
         runs every task.
     kwargs
         Extra keyword arguments passed to ``pytask.build``, including the Jobmon
-        bridge's options, which :mod:`~vivarium.dagger.bridge.plugin` lists.
+        bridge's options, which :mod:`~vivarium.dagger.bridge.plugin` lists. Unless
+        ``database_url`` is among them, pytask gets a new, empty database file in a
+        temporary directory outside ``root``, which is closed and removed when the build
+        returns or raises. pytask then writes no ``pytask.sqlite3``, and the lockfile alone decides
+        which steps are skipped.
 
     Returns
     -------
@@ -312,17 +277,17 @@ def build(
     ------
     ValueError
         If two tasks share a name, a task cannot be converted, a declared env does not
-        resolve, ``selected`` names a task that is not in ``tasks``, or ``jobmon`` is
-        set but the bridge's pytask plugin is not registered (see
-        :func:`check_bridge_registered`). Envs are checked before any task runs. The
-        error has one line per env that does not resolve, which starts with
+        resolve, ``selected`` names a task that is not in ``tasks``, or dagger's pytask
+        plugin is not registered (see :func:`check_bridge_registered`). Envs are checked
+        before any task runs. The error has one line per env that does not resolve, which
+        starts with
         ``Step '<name>':``, or ``Steps '<name>', '<name>':`` when several tasks declare
         the env, and then names the env once and says why. Nothing is written under
         ``root`` for any of these.
     TaskExited
         If a task raises ``SystemExit``, which stops the build.
     """
-    check_bridge_registered(kwargs)
+    check_bridge_registered()
     tasks = list(tasks)
     check_unique_task_names(tasks)
     _check_envs(tasks)
@@ -337,44 +302,47 @@ def build(
     config = root / "pytask.toml"
     if not config.exists():
         config.write_text("[tool.pytask.ini_options]\n")
-    return pytask.build(
-        tasks=pytask_tasks, config=config, task_files=(), **selection, **kwargs
-    )
+    # An in-memory database belongs to one thread, and the bridge records from a second.
+    with contextlib.ExitStack() as stack:
+        if "database_url" not in kwargs:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="dagger-pytask-"))
+            kwargs["database_url"] = f"sqlite:///{tmp}/state.sqlite3"
+            # NFS keeps a deleted file that is still open in its directory, which then
+            # cannot be removed.
+            stack.callback(_close_database)
+        return pytask.build(
+            tasks=pytask_tasks, config=config, task_files=(), **selection, **kwargs
+        )
 
 
-def check_bridge_registered(build_kwargs: Mapping[str, Any]) -> None:
-    """Raise if a build asks for Jobmon but the bridge's pytask plugin is not registered.
+def _close_database() -> None:
+    """Close the connections of the database engine that pytask bound for the build."""
+    engine = DatabaseSession.kw.get("bind")
+    if engine is not None:
+        engine.dispose()
 
-    pytask loads the bridge only through vivarium-dagger's ``pytask`` entry point, and
-    without it pytask ignores ``jobmon=True`` and runs every step in the build's own
-    process. An editable install made before the bridge existed has no such entry point.
-    Only the ``jobmon`` keyword argument is checked, and a build in one of the bridge's
-    :data:`~vivarium.dagger.bridge.plugin.LOCAL_ONLY_MODES` is not checked, because it
-    stays in its own process with the plugin too.
 
-    Parameters
-    ----------
-    build_kwargs
-        The keyword arguments a build passes to ``pytask.build``.
+def check_bridge_registered() -> None:
+    """Raise if dagger's pytask plugin is not registered.
+
+    pytask loads :mod:`~vivarium.dagger.bridge.plugin` only through vivarium-dagger's
+    ``pytask`` entry point. Without it a build does not fail a step whose input or output
+    is missing, saves files under pytask's own names, and ignores ``jobmon=True``. An
+    editable install made before the plugin existed has no such entry point.
 
     Raises
     ------
     ValueError
-        If ``build_kwargs`` sets ``jobmon`` to a true value, sets none of the local-only
-        modes, and no ``pytask`` entry point names :data:`BRIDGE_PLUGIN`.
+        If no ``pytask`` entry point names :data:`BRIDGE_PLUGIN`.
     """
-    if not build_kwargs.get("jobmon"):
-        return
-    if any(build_kwargs.get(mode) for mode in LOCAL_ONLY_MODES):
-        return
     if any(point.value == BRIDGE_PLUGIN for point in entry_points(group="pytask")):
         return
     raise ValueError(
-        "jobmon=True needs the Jobmon bridge, but its pytask plugin is not registered in "
-        f"this environment: no 'pytask' entry point names {BRIDGE_PLUGIN}, so every step "
-        "would run in this process. Reinstall vivarium-dagger; for an editable install, "
-        "run `pip install -e` on libs/dagger again, because one made before the bridge "
-        "existed lacks the entry point."
+        "vivarium-dagger cannot build or preview, because its pytask plugin is not "
+        f"registered in this environment: no 'pytask' entry point names {BRIDGE_PLUGIN}, "
+        "so no step's files would be checked and jobmon=True would be ignored. Reinstall "
+        "vivarium-dagger; for an editable install, run `pip install -e` on libs/dagger "
+        "again, because one made before the plugin existed lacks the entry point."
     )
 
 

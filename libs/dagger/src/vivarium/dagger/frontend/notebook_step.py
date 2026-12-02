@@ -34,9 +34,8 @@ notebook's metadata, are not used. The declared environment therefore needs ``pa
 and ``ipykernel`` installed; the pipeline's own environment needs neither.
 
 The command, including every parameter value and path, is hashed with the step, so a
-changed parameter marks the step stale. Code identity defaults to always-stale, as for
-:func:`~vivarium.dagger.frontend.python_step.python_step`, so in this cut a notebook
-step re-runs on every build.
+changed parameter marks the step stale. Code identity defaults to always-stale, so a
+notebook step re-runs on every build until its code identity starts at its code cells.
 """
 
 import ast
@@ -53,10 +52,18 @@ from typing import Any
 
 from pytask import PathNode
 
-from vivarium.dagger.backend.build import CODE_ID_KEY, COMMAND_KEY, describe_exit
-from vivarium.dagger.backend.nodes import file_node
+from vivarium.dagger.backend.build import (
+    CODE_ID_KEY,
+    COMMAND_KEY,
+    PARAMETERS_KEY,
+    SCRIPT_TOKEN,
+    describe_exit,
+)
+from vivarium.dagger.backend.code_hash import PARAMETERS_TAG, cell_source
+from vivarium.dagger.backend.nodes import file_node, parameters_node, saved_names
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
+from vivarium.dagger.runtime.python_run import PYTHON_OUTPUT as _PYTHON_OUTPUT
 
 NotebookParameter = str | int | float | bool | None
 """A scalar notebook parameter, which reaches the notebook with this Python type.
@@ -75,17 +82,19 @@ _NOTEBOOK_INPUT = "__notebook__"
 _EXECUTED_OUTPUT = "__executed__"
 """Task output name under which the executed notebook's node is attached."""
 
-_PYTHON_OUTPUT = "__output__"
-"""Task output name under which a python step with one output gets its output's path."""
-
 _RESERVED_NAMES = frozenset(
-    {_NOTEBOOK_INPUT, _EXECUTED_OUTPUT, _PYTHON_OUTPUT, CODE_ID_KEY, COMMAND_KEY}
+    {
+        _NOTEBOOK_INPUT,
+        _EXECUTED_OUTPUT,
+        _PYTHON_OUTPUT,
+        CODE_ID_KEY,
+        COMMAND_KEY,
+        PARAMETERS_KEY,
+        SCRIPT_TOKEN,
+    }
 )
 """Names no step input, output or notebook parameter may take, because a task or the
 backend uses them."""
-
-_PARAMETERS_TAG = "parameters"
-"""The cell tag papermill injects parameters after, in the first cell that carries it."""
 
 _LISTED_NAMES = 10
 """The most names one definition-time error lists before it counts the rest."""
@@ -166,13 +175,14 @@ def notebook_step(
         If ``name`` or ``env`` is empty; a parameter name in ``inputs``, ``outputs`` or
         ``parameters`` is not a valid Python identifier, is a keyword, appears in more
         than one of the three, or is reserved (``__notebook__``, ``__executed__``,
-        ``__output__``, ``__code_id__``, ``__command__``); a parameter value is not a
-        ``str``, a real number, a ``bool`` or ``None`` (the message says to pass files
-        through ``inputs`` and to convert a numpy ``bool_`` with ``bool()``); ``notebook``
-        does not end in ``.ipynb`` or does not exist; ``executed`` does not end in
-        ``.ipynb``; or two of ``notebook``, ``executed`` and the ``outputs`` keys resolve
-        to one path, as when an ``outputs`` key equals ``executed`` or is given twice (the
-        message names both).
+        ``__output__``, ``__code_id__``, ``__command__``, ``__parameters__``,
+        ``__script__``); a parameter
+        value is not a ``str``, a real number, a ``bool`` or ``None`` (the message says to
+        pass files through ``inputs`` and to convert a numpy ``bool_`` with ``bool()``);
+        ``notebook`` does not end in ``.ipynb`` or does not exist; ``executed`` does not
+        end in ``.ipynb``; or two of ``notebook``, ``executed`` and the ``outputs`` keys
+        resolve to one path, as when an ``outputs`` key equals ``executed`` or is given
+        twice (the message names both).
         Except for an empty ``name``, each of these messages starts with
         ``Step '<name>':``.
         When ``inputs``, ``outputs`` and ``parameters`` hold at least one name between
@@ -223,15 +233,23 @@ def notebook_step(
         [registry.path_for(key) for key in output_keys.values()],
         values,
     )
-    # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # TODO(MIC-7759): a notebook step's code identity starts at its code cells, which no
+    # task covers yet; until then code_id defaults to always-stale.
+    task_inputs = {
+        _NOTEBOOK_INPUT: file_node(source, **registry.saved_name_roots),
+        **dependencies,
+    }
+    task_outputs = {_EXECUTED_OUTPUT: executed_node, **nodes}
     return Task(
         name=task_name,
         run=command,
-        inputs={_NOTEBOOK_INPUT: file_node(source), **dependencies},
-        outputs={_EXECUTED_OUTPUT: executed_node, **nodes},
+        inputs=task_inputs,
+        outputs=task_outputs,
         resources={} if resources is None else resources,
         env=env,
+        parameters=parameters_node(
+            task_name, inputs=saved_names(task_inputs), outputs=saved_names(task_outputs)
+        ),
     )
 
 
@@ -519,7 +537,7 @@ def _parameters_cell(task_name: str, source: Path) -> str | None:
         tags = metadata.get("tags", [])
         if not isinstance(tags, list):
             raise _unreadable(task_name, source, f"the tags of cells[{index}] are not a list")
-        if _PARAMETERS_TAG not in tags:
+        if PARAMETERS_TAG not in tags:
             continue
         cell_type = cell.get("cell_type")
         if cell_type != "code":
@@ -529,10 +547,8 @@ def _parameters_cell(task_name: str, source: Path) -> str | None:
                 "be a code cell, because papermill injects the parameters after it. Make "
                 "it a code cell that assigns each name the step passes."
             )
-        text = cell.get("source")
-        if isinstance(text, list) and all(isinstance(line, str) for line in text):
-            return "".join(text)
-        if isinstance(text, str):
+        text = cell_source(cell.get("source"))
+        if text is not None:
             return text
         raise _unreadable(
             task_name,

@@ -328,7 +328,8 @@ def test_the_reserved_input_name_output_is_rejected(tmp_path: Path) -> None:
 
     assert str(info.value) == (
         "Step 'out.parquet': name '__output__' in inputs is reserved; the reserved names "
-        "are '__code_id__', '__command__', '__executed__', '__notebook__', '__output__'."
+        "are '__code_id__', '__command__', '__executed__', '__notebook__', '__output__', "
+        "'__parameters__', '__script__'."
     )
     _assert_unregistered(reg, "out.parquet")
 
