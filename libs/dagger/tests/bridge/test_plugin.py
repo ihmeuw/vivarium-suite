@@ -180,7 +180,7 @@ def test_build_passes_its_bridge_options_to_the_jobmon_adapter(
 def test_a_build_with_only_jobmon_set_binds_with_the_defaults(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """A build with jobmon=True and no other bridge key binds with cluster 'slurm', default_resources {}, max_attempts 1 and resource_scales None."""
+    """A build with jobmon=True and no other bridge key binds with cluster 'slurm', default_resources {}, max_attempts 2 and resource_scales None."""
     fx = build_fixture(tmp_path)
 
     build(fx.tasks, fx.state, jobmon=True)
@@ -191,7 +191,7 @@ def test_a_build_with_only_jobmon_set_binds_with_the_defaults(
     assert bound == {
         "cluster": "slurm",
         "default_resources": {},
-        "max_attempts": 1,
+        "max_attempts": 2,
         "resource_scales": None,
     }
 
