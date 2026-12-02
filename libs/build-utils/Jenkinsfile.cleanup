@@ -1,3 +1,5 @@
+@Library('vivarium_build_utils') _
+
 pipeline {
     agent none // Defined explicitly in each stage
     
@@ -254,7 +256,8 @@ def cleanDirs(cleanupType) {
 
 def manageUvCache() {
     boolean cleanToday = new Date().format('EEEE') == env.UV_CACHE_CLEAN_DAY
-    String uvDir = "${env.WORKSPACE}@tmp/uv"
+    // Only the cleaning day runs uv; the other days just log the cache size.
+    String uv = cleanToday ? install_uv("${env.WORKSPACE}@tmp/uv") : ''
     sh """
         set -e
         cache_dir="\${UV_CACHE_DIR:-\${XDG_CACHE_HOME:-\$HOME/.cache}/uv}"
@@ -266,10 +269,9 @@ def manageUvCache() {
         if [ "${cleanToday}" != "true" ]; then
             exit 0
         fi
-        /svc-simsci/miniconda3/bin/python -m pip install --quiet --target "${uvDir}" uv
         # uv waits for builds that are using the cache, so cap the wait: the node stages
         # run in turn, and one stuck stage would hold up the rest.
-        timeout 30m "${uvDir}/bin/uv" cache clean --cache-dir "\$cache_dir"
+        timeout 30m "${uv}" cache clean --cache-dir "\$cache_dir"
         echo "uv cache size after clean: \$(du -sh "\$cache_dir" 2>/dev/null | cut -f1)"
     """
 }
