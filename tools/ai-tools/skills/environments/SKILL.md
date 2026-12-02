@@ -26,15 +26,12 @@ For repos without a `uv.lock`, stop as soon as you have a confident match:
 
 1. **VS Code settings.** Check the interpreter for the current workspace in VS Code.
 2. **Conda env list.** Run `conda env list` and look for envs that either match the repo / monorepo library name or seem to be a shortened version thereof, e.g. 'vct' for 'vivarium_cluster_tools'. If one seems borderline, confirm with the user. 
-3. **`.venv/` directory.** Particularly if you are working in a model repository, look for `.venv/<repo>_<type>/` (where type can be 'simulation' or 'artifact'). That's a shared-env venv overlay (see below).
-4. **Ask the user** if multiple plausible candidates exist (e.g. both `simulation` and `artifact` are present and the task doesn't make the choice obvious). Put the answer in your memory.
+3. **Ask the user** if multiple plausible candidates exist. Put the answer in your memory.
 
 Don't silently `conda create` a new env to "make the problem go away" — that ends with stale parallel envs and missed bugs.
 
 ## Creating one when none exists
 
 In a repo with a `uv.lock`, see above. Otherwise, you can create a new local environment using `make build-env`.
-
-If you are on the IHME cluster and working on a model repository, you can also use `make build-shared-env` to create a lightweight venv overlay on top of a shared env. See the repository's Makefile for details. When available, this is typically the preferred option.
 
 Some model repositories additionally have an `environment.sh` script that will activate an environment, rebuilding if necessary. If you are working in one of those, use it instead of the above commands. You can inspect the file for details.

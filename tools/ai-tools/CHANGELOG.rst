@@ -4,6 +4,7 @@
   the checkout's ``.venv`` through ``make build-env`` or ``uv sync --locked``
 - ``make-commands``, ``framework-clis`` and ``model-development``: describe how uv repos
   build and activate their environment
+- ``environments``: drop ``make build-shared-env``, since shared environments are retired
 
 **0.32.3 - 11/30/26**
 
