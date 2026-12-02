@@ -352,10 +352,10 @@ before it, key by key:
    ``p.add_python_step(..., resources={"memory": 16, "runtime": 7200})``.
 
 Memory is in gigabytes and runtime in seconds. ``-m/--max-attempts`` sets how many times
-Jobmon tries each step; the default is 1, so a step that fails is not tried again. With
-``-m 2`` or more, Jobmon tries a failed step again, and raises its memory and runtime by
-half when it ran out of them. Jobmon tries the step again whatever made it fail, also a
-bug in the step's own code.
+Jobmon tries each step; the default is 2. Jobmon raises a step's memory and runtime by
+half when it retries a step that ran out of them. Jobmon tries the step again whatever
+made it fail, also a bug in the step's own code, and ``dagger``'s report does not say
+that a step was tried twice. Pass ``-m 1`` to stop each step after its first failure.
 
 Every step needs a project. If some step would have none, ``dagger`` names each such step
 and the three ways to set a project (``-P``, ``Pipeline(resources=...)``, and the step's
@@ -555,12 +555,12 @@ For example, for a step whose simulations each take up to eight hours:
    )
 
 Jobmon's own attempts at each step (``-m/--max-attempts``, see `Compute resources`_)
-are separate from psimulate's ``max_attempts``. By default Jobmon tries a step once. With
-``-m 2`` or more, Jobmon's next attempt at a failed simulation step runs the whole
-simulation again, including the simulations that finished in the earlier attempt. If
-that attempt succeeds, the step succeeds, and nothing in ``dagger``'s output shows that
-the first attempt failed. ``-m`` applies to every step of the run, not only to
-simulation steps.
+are separate from psimulate's ``max_attempts``. When a simulation step fails, Jobmon's
+next attempt runs the whole simulation again, including the simulations that finished
+in the earlier attempt. If that attempt succeeds, the step succeeds, and nothing in
+``dagger``'s output shows that the first attempt failed. To stop the step after its
+first failure, pass ``-m 1``, or ``jobmon_max_attempts=1`` from Python. This applies to
+every step of the run, not only to simulation steps.
 
 When a step fails
 -----------------

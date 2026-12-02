@@ -154,8 +154,8 @@ the step writes its result. Each step runs on a compute node, which cannot see t
 ``/tmp`` of the host that runs ``dagger``. When the step's runner does not find the run
 directory, it runs nothing and writes the message below to the standard error of its
 Slurm job. Jobmon keeps the end of that stream with the failed attempt, so you see the
-message in Jobmon's GUI and not in ``dagger``'s output. With ``-m/--max-attempts`` set
-above its default of 1, Jobmon tries the step again up to that limit before it gives up.
+message in Jobmon's GUI and not in ``dagger``'s output. Jobmon tries the step again up
+to the ``-m/--max-attempts`` limit before it gives up.
 
 .. code-block:: text
 
@@ -359,8 +359,8 @@ write every output on every run (see "Steps that run a command" in
 keeps its keys, and its ``write`` refuses a key that the file already holds. The command
 therefore finds the artifact from the earlier run and fails on the first key it writes
 again. In the alpha a command step runs on every run, so this happens on the second run
-of the pipeline. A step that failed partway, and Jobmon's next attempt at the same step
-when ``-m/--max-attempts`` is 2 or more, also start from the half-written file.
+of the pipeline. A step that failed partway, and Jobmon's next attempt at the same step,
+also start from the half-written file.
 
 Delete the artifact before you open it. In the script that the step runs:
 
@@ -442,10 +442,9 @@ then gives the cause, which is one of these:
   workflow was bound`` (see
   `The run stopped when the allocation ended or the session closed`_).
 - ``the workflow ended without a result for the step, as when the step's runner is
-  killed on its node``. Slurm kills a step that runs out of memory or time. With
-  ``-m/--max-attempts`` set above its default of 1, Jobmon tries it again, with more
-  memory or runtime, up to that limit. If the root is on a node's own disk, this is the cause
-  too (see `Steps fail with no result when the pipeline's root is on /tmp`_).
+  killed on its node``. Slurm kills a step that runs out of memory or time, and Jobmon
+  tries it again, with more memory or runtime, up to the ``-m/--max-attempts`` limit. If
+  the root is on a node's own disk, this is the cause too (see `Steps fail with no result when the pipeline's root is on /tmp`_).
 
 Each step's whole output, past the 64 KiB in the report and also up to the moment a
 killed step stopped, is in the run directory, under the pipeline's root:
