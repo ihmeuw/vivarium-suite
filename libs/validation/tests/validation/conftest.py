@@ -713,8 +713,8 @@ def integration_artifact_data() -> pd.DataFrame:
     data = pd.DataFrame(
         {
             "sex": ["Male"] * 2 + ["Female"] * 2,
-            "age_start": [0, round(7 / DAYS_PER_YEAR, 8)] * 2,
-            "age_end": [round(7 / DAYS_PER_YEAR, 8), round(28 / DAYS_PER_YEAR, 8)] * 2,
+            "age_start": [0, 7 / DAYS_PER_YEAR] * 2,
+            "age_end": [7 / DAYS_PER_YEAR, 28 / DAYS_PER_YEAR] * 2,
             "year_start": [2023] * 4,
             "year_end": [2024] * 4,
             "draw_0": [0.1, 0.2, 0.3, 0.4],
@@ -738,8 +738,8 @@ def load_integration_age_bins() -> pd.DataFrame:
         {
             "age_group_id": [2, 3],
             "age_group_name": ["Early Neonatal", "Late Neonatal"],
-            "age_start": [0, round(7 / DAYS_PER_YEAR, 8)],
-            "age_end": [round(7 / DAYS_PER_YEAR, 8), round(28 / DAYS_PER_YEAR, 8)],
+            "age_start": [0, 7 / DAYS_PER_YEAR],
+            "age_end": [7 / DAYS_PER_YEAR, 28 / DAYS_PER_YEAR],
         }
     )
     data = data.set_index(

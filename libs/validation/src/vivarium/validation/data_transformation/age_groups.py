@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -10,6 +11,7 @@ from vivarium.validation.constants import DAYS_PER_YEAR, INPUT_DATA_INDEX_NAMES
 
 AgeTuple = tuple[str, int | float, int | float]
 AgeRange = tuple[int | float, int | float]
+AgeKey = tuple[str | float, ...]
 
 from vivarium.validation.data_transformation import utils
 from vivarium.validation.data_transformation.data_schema import SingleNumericColumn
@@ -17,6 +19,15 @@ from vivarium.validation.data_transformation.data_schema import SingleNumericCol
 # Tolerance for floating-point age comparisons, sufficient to handle floating-point precision issues
 # while still catching legitimate data problems
 AGE_TOLERANCE = 1e-8
+
+# The index levels that can identify an age group, from most to least specific.
+_AGE_GROUP_AND_RANGE_LEVELS = [
+    INPUT_DATA_INDEX_NAMES.AGE_GROUP,
+    INPUT_DATA_INDEX_NAMES.AGE_START,
+    INPUT_DATA_INDEX_NAMES.AGE_END,
+]
+_AGE_RANGE_LEVELS = [INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END]
+_AGE_GROUP_LEVELS = [INPUT_DATA_INDEX_NAMES.AGE_GROUP]
 
 
 class AgeGroup:
@@ -101,6 +112,10 @@ class AgeGroup:
         """
         Return the amount of this group that is contained within another group.
 
+        An overlap of AGE_TOLERANCE or less counts as no overlap. When one source stores a
+        shared boundary at lower precision, two adjacent groups can overlap by a tiny amount,
+        and that overlap should count as zero.
+
         Parameters
         ----------
         other
@@ -110,9 +125,9 @@ class AgeGroup:
         -------
             The fraction of this age group that is contained within the other age group.
         """
-        overlap_start = max(self.start, other.start)
-        overlap_end = min(self.end, other.end)
-        overlap = max(0.0, overlap_end - overlap_start)
+        overlap = min(self.end, other.end) - max(self.start, other.start)
+        if overlap <= AGE_TOLERANCE:
+            return 0.0
         return overlap / self.span
 
     @classmethod
@@ -267,7 +282,27 @@ class AgeSchema:
         -------
             True if the age group is contained in the schema, False otherwise.
         """
-        return any(item == group for group in self.age_groups)
+        return self.find(item) is not None
+
+    def find(self, item: AgeGroup) -> AgeGroup | None:
+        """Return the group in this schema that equals an age group, or None if none does.
+
+        Equality uses AGE_TOLERANCE, so the returned group carries this schema's name and
+        bounds even when the bounds of the given group were stored at a different precision.
+
+        Parameters
+        ----------
+        item
+            The age group to look for.
+
+        Returns
+        -------
+            The equal group from this schema, or None if there is no equal group.
+        """
+        for group in self.age_groups:
+            if group == item:
+                return group
+        return None
 
     def is_subset(self, other: AgeSchema) -> bool:
         """
@@ -304,6 +339,8 @@ class AgeSchema:
         ----------
         age_ranges
             A list of tuples containing the start and end ages of the age groups.
+        target_schema
+            A schema whose equal age groups replace the groups built from the ranges.
 
         Returns
         -------
@@ -311,15 +348,9 @@ class AgeSchema:
         """
         age_groups = []
         for start, end in age_ranges:
-            matching_group = AgeGroup.from_range(start, end)
-            # Check if target_schema has an age group with matching start and end ages
-            if target_schema is not None:
-                for group in target_schema.age_groups:
-                    if matching_group == group:
-                        matching_group = group
-                        break
-
-            age_groups.append(matching_group)
+            group = AgeGroup.from_range(start, end)
+            match = target_schema.find(group) if target_schema is not None else None
+            age_groups.append(group if match is None else match)
         return cls(age_groups)
 
     @classmethod
@@ -361,50 +392,21 @@ class AgeSchema:
         -------
             An AgeSchema with the specified age groups.
         """
-        has_age_group = INPUT_DATA_INDEX_NAMES.AGE_GROUP in df.index.names
-        has_age_range = (
-            INPUT_DATA_INDEX_NAMES.AGE_START in df.index.names
-            and INPUT_DATA_INDEX_NAMES.AGE_END in df.index.names
-        )
+        levels = _age_index_levels(df)
+        age_index = df.index.droplevel(list(set(df.index.names) - set(levels)))
 
         # Usually this occurs for the artifact population.age_bins
-        if has_age_group and has_age_range:
-            levels = [
-                INPUT_DATA_INDEX_NAMES.AGE_GROUP,
-                INPUT_DATA_INDEX_NAMES.AGE_START,
-                INPUT_DATA_INDEX_NAMES.AGE_END,
-            ]
-            age_groups = list(
-                df.index.droplevel(list(set(df.index.names) - set(levels)))
-                .reorder_levels(levels)
-                .unique()
-            )
-
-            return cls.from_tuples(age_groups)
+        if levels == _AGE_GROUP_AND_RANGE_LEVELS:
+            return cls.from_tuples(list(age_index.reorder_levels(levels).unique()))
         # Most artifact dataframes have age start/end but not age group
-        elif has_age_range:
-            levels = [INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END]
-            age_groups = (
-                df.index.droplevel(list(set(df.index.names) - set(levels)))
-                .reorder_levels(levels)
-                .unique()
-            )
+        if levels == _AGE_RANGE_LEVELS:
             if target_schema is None:
                 raise ValueError(
                     "Target schema must be provided when DataFrame has only 'age_start' and 'age_end' index levels."
                 )
-            return cls.from_ranges(age_groups, target_schema)
+            return cls.from_ranges(age_index.reorder_levels(levels).unique(), target_schema)
         # Most simulation dataframes have age group but not start/end
-        elif has_age_group:
-            levels = [INPUT_DATA_INDEX_NAMES.AGE_GROUP]
-            age_groups = list(
-                df.index.droplevel(list(set(df.index.names) - set(levels))).unique()
-            )
-            return cls.from_strings(age_groups)
-        else:
-            raise ValueError(
-                "DataFrame must have either 'age_group' or 'age_start' and 'age_end' index levels."
-            )
+        return cls.from_strings(list(age_index.unique()))
 
     def to_dataframe(self) -> pd.DataFrame:
         """
@@ -546,20 +548,14 @@ def _format_dataframe(target_schema: AgeSchema, df: pd.DataFrame) -> pd.DataFram
         ValueError
             If the source age schema cannot be coerced to the target schema.
     """
-    # Target schema should have age_start, age_end, and age_group (population.age_bins format)
-    # df will have either age_group or age_start and age_end (artifact/gbd vs sim data format)
-    source_age_schema = AgeSchema.from_dataframe(df, target_schema)
-    index_names = list(df.index.names)
-    for age_group_indices in [
-        INPUT_DATA_INDEX_NAMES.AGE_GROUP,
-        INPUT_DATA_INDEX_NAMES.AGE_START,
-        INPUT_DATA_INDEX_NAMES.AGE_END,
-    ]:
-        if age_group_indices not in index_names:
-            index_names.append(age_group_indices)
-    df = pd.merge(
-        df, source_age_schema.to_dataframe(), left_index=True, right_index=True
-    ).reorder_levels(index_names)
+    # Rows are relabeled through a lookup keyed on their own index values instead of being
+    # merged on float bounds, because sources store the same bound at different precisions.
+    keys, lookup = _age_group_lookup(df, target_schema)
+    df = _relabel_age_index(df, keys, lookup)
+    # AgeGroup defines __eq__ without __hash__, so deduplicate by name.
+    source_age_schema = AgeSchema(
+        list({group.name: group for group in lookup.values()}.values())
+    )
 
     if not source_age_schema.can_coerce_to(target_schema):
         raise ValueError(
@@ -568,27 +564,92 @@ def _format_dataframe(target_schema: AgeSchema, df: pd.DataFrame) -> pd.DataFram
         )
 
     if target_schema.is_subset(source_age_schema):
-        return (
-            pd.merge(
-                df.droplevel([INPUT_DATA_INDEX_NAMES.AGE_GROUP]),
-                target_schema.to_dataframe(),
-                left_index=True,
-                right_index=True,
-            )
-            .reorder_levels(index_names)
-            .droplevel([INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END])
-        )
+        target_names = [group.name for group in target_schema.age_groups]
+        return df[
+            df.index.get_level_values(INPUT_DATA_INDEX_NAMES.AGE_GROUP).isin(target_names)
+        ]
     else:
         logger.info(
             f"Rebinning DataFrame age groups from {source_age_schema} to {target_schema}."
         )
         # if we don't fit pandera schema SimOutputData, assume the data is rate data and raise an error.
-        data = rebin_count_dataframe(
-            target_schema,
-            df.droplevel([INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END]),
-            source_age_schema,
-        )
-        return data
+        return rebin_count_dataframe(target_schema, df, source_age_schema)
+
+
+def _age_group_lookup(
+    df: pd.DataFrame, target_schema: AgeSchema
+) -> tuple[list[AgeKey], dict[AgeKey, AgeGroup]]:
+    """Return each row's age key and a map from each key to its age group.
+
+    Where the target has an equal group, the map holds the target's group.
+    """
+    levels = _age_index_levels(df)
+    make_group: Callable[[AgeKey], AgeGroup]
+    if levels == _AGE_GROUP_AND_RANGE_LEVELS:
+        make_group = lambda key: AgeGroup(str(key[0]), float(key[1]), float(key[2]))
+    elif levels == _AGE_RANGE_LEVELS:
+        make_group = lambda key: AgeGroup.from_range(float(key[0]), float(key[1]))
+    else:
+        make_group = lambda key: AgeGroup.from_string(str(key[0]))
+    # The relabel must index the lookup with these same key objects, because a key that
+    # holds NaN equals only itself.
+    keys = _age_keys(df, levels)
+    lookup = {}
+    for key in set(keys):
+        group = make_group(key)
+        match = target_schema.find(group)
+        lookup[key] = group if match is None else match
+    return keys, lookup
+
+
+def _age_index_levels(df: pd.DataFrame) -> list[str]:
+    """Return the index levels that identify a DataFrame's age groups."""
+    names = df.index.names
+    has_age_group = INPUT_DATA_INDEX_NAMES.AGE_GROUP in names
+    has_age_range = all(level in names for level in _AGE_RANGE_LEVELS)
+    if has_age_group and has_age_range:
+        return _AGE_GROUP_AND_RANGE_LEVELS
+    if has_age_range:
+        return _AGE_RANGE_LEVELS
+    if has_age_group:
+        return _AGE_GROUP_LEVELS
+    raise ValueError(
+        "DataFrame must have either 'age_group' or 'age_start' and 'age_end' index levels."
+    )
+
+
+def _age_keys(df: pd.DataFrame, levels: list[str]) -> list[AgeKey]:
+    """Return one tuple of age index values per row of a DataFrame."""
+    return list(zip(*(df.index.get_level_values(level) for level in levels)))
+
+
+def _relabel_age_index(
+    df: pd.DataFrame, keys: list[AgeKey], lookup: dict[AgeKey, AgeGroup]
+) -> pd.DataFrame:
+    """Replace a DataFrame's age index levels with one level of age group names.
+
+    The age_group level keeps its position if the DataFrame already has one and is appended
+    otherwise.
+    """
+    group_names = pd.Index(
+        [lookup[key].name for key in keys],
+        name=INPUT_DATA_INDEX_NAMES.AGE_GROUP,
+    )
+    output_names = [
+        name
+        for name in df.index.names
+        if name not in (INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END)
+    ]
+    if INPUT_DATA_INDEX_NAMES.AGE_GROUP not in output_names:
+        output_names.append(INPUT_DATA_INDEX_NAMES.AGE_GROUP)
+    arrays = [
+        group_names
+        if name == INPUT_DATA_INDEX_NAMES.AGE_GROUP
+        else df.index.get_level_values(name)
+        for name in output_names
+    ]
+    index = pd.Index(arrays[0]) if len(arrays) == 1 else pd.MultiIndex.from_arrays(arrays)
+    return df.set_axis(index, axis=0)
 
 
 @utils.check_io(df=SingleNumericColumn, out=SingleNumericColumn)
