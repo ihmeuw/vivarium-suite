@@ -1,3 +1,9 @@
+**4.14.5 - 12/02/26**
+
+- Retire the nightly shared environment job. ``vivarium_gates_mncnh``,
+  ``vivarium_gates_lsff_2026`` and ``vivarium_gates_nutrition_optimization`` now build
+  their own environments from ``uv.lock``, and no model repo gets a shared environment
+
 **4.14.4 - 11/30/26**
 
 - Find a monorepo's ``libs/`` directory from the git repository root instead of
