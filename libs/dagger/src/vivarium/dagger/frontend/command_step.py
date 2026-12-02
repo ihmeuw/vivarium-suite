@@ -15,7 +15,7 @@ named ``{placeholder}``. With an ``env``,
 directories first on ``PATH`` for the whole command.
 
 The command, with every path in it, is hashed with the step, so a changed command marks
-the step stale. Code identity defaults to always-stale, as for
+the step out of date. Code identity defaults to always out of date, as for
 :func:`~vivarium.dagger.frontend.python_step.python_step`, so in this cut a command step
 re-runs on every build.
 """
@@ -84,8 +84,8 @@ def command_step(
         Maps placeholder names to the file keys the registry resolves to the producing
         step's node (or a declared root input). An input that the command does not name
         still orders the step after its producer. In this alpha a command step runs on
-        every build. Once a step can be current, a change to any input's file will mark
-        it stale, so declare a script that the command runs as a root input and pass it
+        every build. Once a step can be up to date, a change to any input's file will mark
+        it out of date, so declare a script that the command runs as a root input and pass it
         here to have an edit to the script do the same.
     env
         The environment whose ``bin`` directories go first on ``PATH`` while the command
@@ -189,7 +189,7 @@ def command_step(
     paths = {param: Path(str(node.path)) for param, node in dependencies.items()}
     paths.update(output_paths)
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=_shell_command(segments, paths, output_paths.values()),

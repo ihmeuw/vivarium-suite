@@ -939,7 +939,7 @@ def test_pytask_stopping_without_a_recorded_error_exits_one_with_a_readable_mess
 
 
 def test_preview_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> None:
-    """'dagger preview -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per stale step, naming files as "file '<key>'" and code as "code of '<step>'", with no absolute path, then an '<n> of <m> steps would run.' line."""
+    """'dagger preview -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per out-of-date step, naming files as "file '<key>'" and code as "code of '<step>'", with no absolute path, then an '<n> of <m> steps would run.' line."""
     path = _write_definition(tmp_path, _KEYED_CHAIN)
 
     result = _invoke("preview", str(path))
@@ -1040,7 +1040,7 @@ def test_force_reruns_a_current_step(tmp_path: Path) -> None:
 
 
 def test_force_on_a_step_that_never_ran_runs_it(tmp_path: Path) -> None:
-    """'dagger force -c def.py a' on a fresh root runs a (and every other stale step) and exits 0."""
+    """'dagger force -c def.py a' on a fresh root runs a (and every other out-of-date step) and exits 0."""
     path = _write_definition(tmp_path, _CHAIN)
 
     result = _invoke("force", str(path), "a")

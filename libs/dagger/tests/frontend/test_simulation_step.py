@@ -293,7 +293,7 @@ class _RemoteFailure(Exception):
 def test_simulation_step_returns_one_command_task_under_the_declared_env(
     model: _Model,
 ) -> None:
-    """simulation_step returns a Task whose run is one command string, whose env is the given env, or sys.prefix for None, and whose code_id is always-stale."""
+    """simulation_step returns a Task whose run is one command string, whose env is the given env, or sys.prefix for None, and whose code_id is always out of date."""
     task = _step(model, model.registry())
     named = _step(model, model.registry(), env=_NAMED_ENV)
     default = _step(model, model.registry(), env=None)
@@ -1024,7 +1024,7 @@ def test_paths_with_a_space_and_a_single_quote_run_end_to_end(
 
 
 def test_a_rebuild_replaces_the_run_directory(model: _Model) -> None:
-    """A second run() with always-stale code replaces the run directory: a file added to the old run directory is gone, the sentinel's content changed, and no '.previous' or scratch directory is left."""
+    """A second run() with always out of date code replaces the run directory: a file added to the old run directory is gone, the sentinel's content changed, and no '.previous' or scratch directory is left."""
     pipeline = _pipeline(model)
     _first_run(model, pipeline)
     added = model.run_dir / "only_in_the_old_run.txt"

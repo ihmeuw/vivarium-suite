@@ -89,7 +89,7 @@ class AlwaysStaleNode:
 
     It satisfies pytask's node protocol as a dependency. ``state()`` returns a fresh
     value on every call, which never matches the state pytask recorded on the previous
-    build, so the step is always stale on this dimension. ``signature`` is stable, so
+    build, so the step is always out of date on this dimension. ``signature`` is stable, so
     the node keeps one identity in the DAG across builds.
     """
 

@@ -1,23 +1,23 @@
-"""Run the stale steps of a build as one Jobmon workflow.
+"""Run the out-of-date steps of a build as one Jobmon workflow.
 
 :mod:`~vivarium.dagger.bridge.plugin` registers this module for a build that sets
 ``jobmon=True``. Its :func:`pytask_execute_build` hook takes the place of pytask's own
 loop, so no step's body runs in the build's process. The hook plans the build with
-pytask's own dry-run protocol, turns every stale step into a recipe with
+pytask's own dry-run protocol, turns every out-of-date step into a recipe with
 :func:`~vivarium.dagger.bridge.payload.payload_for`, and runs the steps as one Jobmon
-workflow in which each step waits for its nearest stale ancestors.
+workflow in which each step waits for its nearest out-of-date ancestors.
 
-Before pytask runs a step locally, it decides whether the step is stale, checks that the
-step's inputs exist, and creates the parent directory of each output. For a stale step
-with no stale ancestor, planning does all three, so it can create output directories even
+Before pytask runs a step locally, it decides whether the step is out of date, checks that the
+step's inputs exist, and creates the parent directory of each output. For an out-of-date step
+with no out-of-date ancestor, planning does all three, so it can create output directories even
 for a step that the bridge then refuses or, with ``force``, fails for a missing input.
-pytask marks every step after a stale step to run without checking its inputs. Unless
-such a step is deselected or persisted, it is stale, and the bridge submits it even when a
-local build would skip it because its stale ancestor wrote the same content again. With
+pytask marks every step after an out-of-date step to run without checking its inputs. Unless
+such a step is deselected or persisted, it is out of date, and the bridge submits it even when a
+local build would skip it because its out-of-date ancestor wrote the same content again. With
 ``force``, planning checks the inputs of no step.
-Before it writes anything, the bridge therefore checks the inputs of every stale step
-itself: each input with a file path must exist unless a stale step produces it. A stale
-step with a missing input is reported as FAIL and every stale step after it as
+Before it writes anything, the bridge therefore checks the inputs of every out-of-date step
+itself: each input with a file path must exist unless an out-of-date step produces it. An out-of-date
+step with a missing input is reported as FAIL and every out-of-date step after it as
 SKIP_PREVIOUS_FAILED, as a local build reports them, and the bridge submits none of these
 steps. It creates the output directories of every step that it submits before it submits
 anything, so a step whose output directory does not exist yet runs on a node as it does
@@ -25,7 +25,7 @@ locally. pytask's ``max_failures`` and ``stop_after_first_failure`` apply to pla
 and to this input check, so a failure that makes pytask stop the build ends it there and
 nothing is submitted. They do not apply to the steps that run through Jobmon.
 
-Planning goes through pytask's per-task protocol, so pytask's table lists each stale step
+Planning goes through pytask's per-task protocol, so pytask's table lists each out-of-date step
 as "would be executed", and lists it again when its result is recorded. The summary counts
 each step once.
 
@@ -221,7 +221,7 @@ class BridgeInterrupted(SystemExit):
 
 @hookimpl(tryfirst=True)
 def pytask_execute_build(session: Session) -> bool:
-    """Run the build's stale steps as one Jobmon workflow instead of in this process.
+    """Run the build's out-of-date steps as one Jobmon workflow instead of in this process.
 
     Before anything else, the hook takes the run lock with
     :func:`~vivarium.dagger.backend.lock.run_lock` on ``<root>/run.lock``
@@ -250,31 +250,31 @@ def pytask_execute_build(session: Session) -> bool:
 
     With the lock held, the hook first plans the build with pytask's dry-run protocol, in
     topological order with the steps of each wave sorted by name, and appends the report
-    of every step that is not stale to ``session.execution_reports``: unchanged, skipped
+    of every step that is not out of date to ``session.execution_reports``: unchanged, skipped
     (including steps that a pytask expression or marker expression deselects), persisted,
     or failed at plan time, such as a step whose input file is missing, together with the
     steps after it. ``session.config["dry_run"]`` is ``True`` only while planning and is
-    ``False`` again afterwards, even if planning raises. With nothing stale, the hook
+    ``False`` again afterwards, even if planning raises. With nothing out of date, the hook
     stops there: it creates no run directory and binds no workflow. If pytask asks the
     build to stop during planning, after an interrupt or once plan-time failures reach
     ``max_failures`` (one with ``stop_after_first_failure``), planning ends with that
     step, the steps it has not reached get no report, and the hook stops there too: it
-    creates no run directory and submits none of the stale steps it has already planned.
+    creates no run directory and submits none of the out-of-date steps it has already planned.
 
-    Next it checks the inputs of every stale step, because planning checks no input of a
-    step after a stale step and, with ``force``, no input of any step. Each input with a
-    file path must exist unless a stale step produces it. A stale step with a missing
+    Next it checks the inputs of every out-of-date step, because planning checks no input of a
+    step after an out-of-date step and, with ``force``, no input of any step. Each input with a
+    file path must exist unless an out-of-date step produces it. An out-of-date step with a missing
     input is reported as FAIL, with a plain message that names the step and the path of
-    each missing input and has no traceback or chained error, and every stale step after
+    each missing input and has no traceback or chained error, and every out-of-date step after
     it is reported as SKIP_PREVIOUS_FAILED. A step that planning already reported keeps
     that report. The hook writes nothing for the steps it reports here and does not submit
     them, although with ``force`` planning can already have created the output directory
-    of such a step that has no stale ancestor. If a failure here makes pytask ask the
+    of such a step that has no out-of-date ancestor. If a failure here makes pytask ask the
     build to stop (``stop_after_first_failure``, or ``max_failures`` reached), the check
     ends with that step, the steps it has not reached get no report, and the hook submits
-    nothing, as when planning stops. Otherwise the other stale steps, including the stale
+    nothing, as when planning stops. Otherwise the other out-of-date steps, including the out-of-date
     ancestors of a failed step, are the steps to submit. If there are none, the hook stops
-    there, as with nothing stale.
+    there, as with nothing out of date.
 
     Next it builds a recipe for every step to submit, resolving each declared env once for
     the whole plan. If any of these steps cannot run on a compute node, because
@@ -313,8 +313,8 @@ def pytask_execute_build(session: Session) -> bool:
     step to submit, and binds and runs one workflow. Its entries are the steps to submit
     in plan order, named by step and carrying each step's
     :attr:`~vivarium.dagger.backend.task.Task.resources`. Each entry waits for the
-    step's nearest stale ancestors, found by walking back through data nodes and through
-    steps that are not stale. Each entry's command runs
+    step's nearest out-of-date ancestors, found by walking back through data nodes and through
+    steps that are not out of date. Each entry's command runs
     :func:`~vivarium.dagger.bridge.runner.runner_command` for its recipe with this
     Python environment's ``bin`` directories first on ``PATH``, and the runner writes
     the result to ``<signature>.result.json`` beside the recipe. The workflow is named
@@ -538,14 +538,14 @@ def _refuse(session: Session, error: RunLocked) -> ExecutionError:
     Return a new ExecutionError for the caller to raise.
     """
     # Without this, pytask_unconfigure would rewrite the holder's pytask.lock from this
-    # build's stale state and delete the holder's journal.
+    # build's leftover state and delete the holder's journal.
     session.config["lockfile_state"] = None
     session.config[RUN_REFUSED_KEY] = error
     return _failure(str(error))
 
 
 def _plan(session: Session) -> list[PTask]:
-    """Dry-run the tasks, append each report that is not stale, and return the stale tasks."""
+    """Dry-run the tasks, append each report that is not out of date, and return the out-of-date tasks."""
     stale: list[PTask] = []
     session.config["dry_run"] = True
     try:
@@ -604,7 +604,7 @@ def _load(node: object, *, is_product: bool) -> Any:
 
 
 def _missing_inputs(session: Session, task: PTask, stale: Set[str]) -> list[str]:
-    """Return the sorted paths of the task's missing inputs that no stale task produces."""
+    """Return the sorted paths of the task's missing inputs that no out-of-date task produces."""
     missing: list[str] = []
     for signature in session.dag.predecessors(task.signature):
         node = session.dag.nodes[signature]
@@ -615,7 +615,7 @@ def _missing_inputs(session: Session, task: PTask, stale: Set[str]) -> list[str]
 
 
 def _check_inputs(session: Session, stale: list[PTask]) -> list[PTask]:
-    """Report the stale tasks that miss an input and those after them; return the others.
+    """Report the out-of-date tasks that miss an input and those after them; return the others.
 
     End at a failure after which pytask asks the build to stop, as planning does.
     """
@@ -649,7 +649,7 @@ def _check_inputs(session: Session, stale: list[PTask]) -> list[PTask]:
 def _payloads(
     session: Session, stale: list[PTask], env_paths: MutableMapping[str, str]
 ) -> dict[str, Payload] | None:
-    """Return each stale task's recipe, or report the refused ones as FAIL and return None."""
+    """Return each out-of-date task's recipe, or report the refused ones as FAIL and return None."""
     payloads: dict[str, Payload] = {}
     refusals: list[tuple[PTask, str]] = []
     for pytask_task in stale:
@@ -894,7 +894,7 @@ def _new_run_directory(root: Path) -> Path:
 
 
 def _prepare_products(session: Session, stale: list[PTask]) -> None:
-    """Create the stale tasks' product directories, as pytask's task setup does."""
+    """Create the out-of-date tasks' product directories, as pytask's task setup does."""
     for task in stale:
         try:
             for signature in session.dag.successors(task.signature):
@@ -910,7 +910,7 @@ def _prepare_products(session: Session, stale: list[PTask]) -> None:
 
 
 def _stale_upstreams(session: Session, signature: str, stale: Set[str]) -> set[str]:
-    """Return the nearest stale tasks upstream of ``signature``."""
+    """Return the nearest out-of-date tasks upstream of ``signature``."""
     found: set[str] = set()
     seen: set[str] = set()
     pending = list(session.dag.predecessors(signature))
@@ -937,7 +937,7 @@ def _node_command(payload_path: Path, result_path: Path) -> str:
 def _compile(
     session: Session, stale: list[PTask], payloads: Mapping[str, Payload], workdir: Path
 ) -> list[PlanEntry]:
-    """Write the recipes into ``workdir`` and return a plan entry per stale task, in order."""
+    """Write the recipes into ``workdir`` and return a plan entry per out-of-date task, in order."""
     order = [task.signature for task in stale]
     stale_signatures = set(order)
     plan: list[PlanEntry] = []
@@ -959,7 +959,7 @@ def _compile(
 
 
 def _record_available(session: Session, stale: Sequence[PTask], workdir: Path) -> list[PTask]:
-    """Record the stale tasks that have a result file; return the others in order.
+    """Record the out-of-date tasks that have a result file; return the others in order.
 
     A task with a result that pytask has marked ``skip_ancestor_failed`` is reported as
     SKIP_PREVIOUS_FAILED instead of being recorded.

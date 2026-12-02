@@ -1,6 +1,6 @@
 """Turn pytask's dry-run into a structured, in-memory plan.
 
-The staleness engine is pytask's, so this module is thin: it runs a dry-run and
+pytask decides which steps are out of date, so this module is thin: it runs a dry-run and
 reads one ``(name, outcome, reasons)`` entry per step off the session, in the order
 of the tasks it was given, so that a caller does not parse pytask's printed table.
 :func:`vivarium.dagger.frontend.execution.preview` relabels each reason's node in
@@ -21,7 +21,7 @@ from vivarium.dagger.backend.task import Task
 
 @dataclass(frozen=True)
 class Reason:
-    """One reason pytask gave for a step being stale.
+    """One reason pytask gave for a step being out of date.
 
     ``str(reason)`` is a short phrase. The phrases are ``"<node> changed"``, ``"<node> is
     missing"``, ``"<node> has no recorded state"`` (``not_in_db``), ``"first run"``,

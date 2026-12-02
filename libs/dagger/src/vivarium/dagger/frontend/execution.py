@@ -4,7 +4,7 @@ The verbs here take the :class:`~vivarium.dagger.frontend.builder.Pipeline` that
 pipeline definition builds. Each first freezes it into a private snapshot of the steps
 added so far, so that one call reads a fixed set of steps. :func:`run` builds the
 pipeline, or only the named steps and their ancestors, and can force named steps to run
-even when they are current. In this alpha no step that a step method adds is current,
+even when they are up to date. In this alpha no step that a step method adds is up to date,
 because each gets a new code identity on every build, so every such step runs, or, with
 ``only``, every step it selects with its ancestors and the forced steps.
 :func:`preview` returns the plan without running anything,
@@ -287,13 +287,13 @@ def run(
         reports every other step as ``SKIP``. A string is one step name. ``None`` runs
         every step.
     force
-        Names of steps to run even if they are current. Their entries are removed from
+        Names of steps to run even if they are up to date. Their entries are removed from
         ``pytask.lock`` under ``pipeline.state`` before the build starts, and stay removed
         if the build is a dry run or is rejected, so those steps run on the next build.
         When ``only`` is given, the forced steps are added to it. In a local build, a
         forced step's descendants run again only if one of their inputs changed, so a
         forced step that writes identical bytes leaves them ``SKIP_UNCHANGED``. A string
-        is one step name. In this alpha every step that a step method adds is stale on
+        is one step name. In this alpha every step that a step method adds is out of date on
         every build, so without ``only`` forcing such a step adds nothing to what runs;
         with ``only``, the forced steps are added to the selection as above.
     build_kwargs

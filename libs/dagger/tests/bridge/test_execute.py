@@ -1,4 +1,4 @@
-"""Tests for running a build's stale steps through Jobmon (``bridge.execute``).
+"""Tests for running a build's out-of-date steps through Jobmon (``bridge.execute``).
 
 Every build here runs through ``FakeJobmon``, which runs each plan entry's command, and so
 the real node runner, in a child process.
@@ -406,7 +406,7 @@ class _RefusingBind(FakeJobmon):
 # End to end
 
 
-def test_a_jobmon_build_runs_every_stale_step_in_one_plan_and_in_other_processes(
+def test_a_jobmon_build_runs_every_out_of_date_step_in_one_plan_and_in_other_processes(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
     """End to end: a two-step python_step chain whose targets save their process id in their outputs, built with jobmon=True, binds exactly one plan with both steps in topological order; the build exits OK, both outputs exist, and each recorded pid differs from the test process's."""
@@ -470,7 +470,7 @@ def test_unchanged_steps_are_reported_skip_unchanged_and_left_out_of_the_plan(
     assert bound_names(fake_jobmon) == [["b.parquet", "c.parquet"]]
 
 
-def test_nothing_stale_creates_no_run_directory_and_binds_nothing(
+def test_nothing_out_of_date_creates_no_run_directory_and_binds_nothing(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
     """When every step is unchanged, a jobmon build reports every step SKIP_UNCHANGED, binds no plan, and creates no directory under <root>/.pytask/jobmon."""
@@ -522,7 +522,7 @@ def test_deselected_steps_report_skip_and_are_not_submitted(
     assert not artifacts.path_for("gamma.parquet").exists()
 
 
-def test_a_persisted_step_between_two_stale_steps_is_crossed_by_the_dependency(
+def test_a_persisted_step_between_two_out_of_date_steps_is_crossed_by_the_dependency(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
     """In a chain a -> b -> c with b marked persist and its output present, b reports PERSISTENCE, the plan holds a and c, and c's entry waits for a."""
@@ -545,7 +545,7 @@ def test_a_persisted_step_between_two_stale_steps_is_crossed_by_the_dependency(
 def test_a_missing_input_fails_its_step_at_plan_time_and_unrelated_steps_still_run(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """A step whose root input file is missing reports FAIL and its downstream step SKIP_PREVIOUS_FAILED, neither is in the plan, and an unrelated stale step is still submitted and writes its output."""
+    """A step whose root input file is missing reports FAIL and its downstream step SKIP_PREVIOUS_FAILED, neither is in the plan, and an unrelated out-of-date step is still submitted and writes its output."""
     raw = tmp_path / "raw.parquet"
     pd.DataFrame({"n": [1]}).to_parquet(raw)
     artifacts = FileRegistry(tmp_path / "out", "run1", root_inputs={"raw": raw})
@@ -569,7 +569,7 @@ def test_a_missing_input_fails_its_step_at_plan_time_and_unrelated_steps_still_r
 def test_stop_after_first_failure_ends_planning_at_a_missing_input_and_submits_nothing(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """With stop_after_first_failure, when the first two steps in plan order both read a missing root input, a jobmon build reports only the first of them, as FAIL, and exits FAILED: planning ends at that step, so the second, which would also fail at plan time, gets no report. An unrelated stale step later in plan order is not submitted and its output is not written, no plan is bound, and no run directory exists."""
+    """With stop_after_first_failure, when the first two steps in plan order both read a missing root input, a jobmon build reports only the first of them, as FAIL, and exits FAILED: planning ends at that step, so the second, which would also fail at plan time, gets no report. An unrelated out-of-date step later in plan order is not submitted and its output is not written, no plan is bound, and no run directory exists."""
     raw = tmp_path / "raw.parquet"
     pd.DataFrame({"n": [1]}).to_parquet(raw)
     artifacts = FileRegistry(tmp_path / "out", "run1", root_inputs={"raw": raw})
@@ -585,17 +585,17 @@ def test_stop_after_first_failure_ends_planning_at_a_missing_input_and_submits_n
     session = build(tasks, root, jobmon=True, stop_after_first_failure=True)
 
     assert session.exit_code == ExitCode.FAILED
-    # A stale step gets no report either way; b would get a FAIL report if planning went on.
+    # An out-of-date step gets no report either way; b would get a FAIL report if planning went on.
     assert outcomes(session) == {"a.parquet": TaskOutcome.FAIL}
     assert fake_jobmon.plans == []
     assert _run_directories(root) == []
     assert not artifacts.path_for("z.parquet").exists()
 
 
-def test_stop_after_first_failure_submits_none_of_the_stale_steps_planned_before_it(
+def test_stop_after_first_failure_submits_none_of_the_out_of_date_steps_planned_before_it(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """With stop_after_first_failure, when a stale step comes before a step with a missing root input in plan order, a jobmon build reports the failing step FAIL and exits FAILED, gives the step after it no report, binds no plan, creates no run directory, and does not write the earlier stale step's output."""
+    """With stop_after_first_failure, when an out-of-date step comes before a step with a missing root input in plan order, a jobmon build reports the failing step FAIL and exits FAILED, gives the step after it no report, binds no plan, creates no run directory, and does not write the earlier out-of-date step's output."""
     raw = tmp_path / "raw.parquet"
     pd.DataFrame({"n": [1]}).to_parquet(raw)
     artifacts = FileRegistry(tmp_path / "out", "run1", root_inputs={"raw": raw})
@@ -637,7 +637,7 @@ def test_planning_leaves_dry_run_false_when_the_protocol_raises(tmp_path: Path) 
 def test_dry_run_is_false_after_a_jobmon_build(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """After a jobmon build with stale steps, session.config['dry_run'] is False."""
+    """After a jobmon build with out-of-date steps, session.config['dry_run'] is False."""
     fx = build_fixture(tmp_path)
 
     session = build(fx.tasks, fx.state, jobmon=True)
@@ -695,7 +695,7 @@ def test_the_last_step_of_a_diamond_waits_for_both_branches(
     assert entries["c.parquet"].upstreams == (signature["a.parquet"],)
 
 
-def test_an_entry_does_not_wait_for_a_step_that_is_not_stale(
+def test_an_entry_does_not_wait_for_a_step_that_is_not_out_of_date(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
     """With stable code identities, when only c of a -> b -> c changed, c's entry has no upstreams."""
@@ -711,10 +711,10 @@ def test_an_entry_does_not_wait_for_a_step_that_is_not_stale(
     assert entries["c.parquet"].upstreams == ()
 
 
-# Checking the inputs of stale steps
+# Checking the inputs of out-of-date steps
 
 
-def test_a_missing_input_after_a_stale_step_fails_its_step_and_the_others_still_run(
+def test_a_missing_input_after_an_out_of_date_step_fails_its_step_and_the_others_still_run(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
     """In a first build of a -> y -> z -> w and an unrelated step u, where y also reads a root input file that is missing, a jobmon build reports y FAIL with a message naming y and the missing file's full path and both z and w SKIP_PREVIOUS_FAILED, binds one plan holding only a and u, in that order, and writes the outputs of a and u but not those of y, z and w."""
@@ -736,7 +736,7 @@ def test_a_missing_input_after_a_stale_step_fails_its_step_and_the_others_still_
     assert not artifacts.path_for("w.parquet").exists()
 
 
-def test_a_missing_input_that_a_stale_step_writes_does_not_fail_its_step(
+def test_a_missing_input_that_an_out_of_date_step_writes_does_not_fail_its_step(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
     """In a first build of a chain a -> b -> c, where the files that b and c read do not exist before the build because a and b write them, a jobmon build reports no step FAIL, binds one plan holding all three steps, exits OK and writes every output."""
@@ -756,7 +756,7 @@ def test_a_missing_input_that_a_stale_step_writes_does_not_fail_its_step(
 def test_a_missing_input_failure_has_no_chained_error_or_traceback(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """The FAIL report of a step after a stale step whose root input file is missing holds an exception whose message starts with the step's name, with no __cause__, no __context__ and no traceback, and the report's exc_info holds no traceback."""
+    """The FAIL report of a step after an out-of-date step whose root input file is missing holds an exception whose message starts with the step's name, with no __cause__, no __context__ and no traceback, and the report's exc_info holds no traceback."""
     _, tasks = _steps_with_missing_raw(tmp_path, _AFTER_STALE)
 
     session = build(tasks, tmp_path / "state", jobmon=True)
@@ -770,7 +770,7 @@ def test_a_missing_input_failure_has_no_chained_error_or_traceback(
     assert error.__context__ is None
 
 
-def test_when_every_stale_step_fails_the_input_check_no_run_is_created_or_bound(
+def test_when_every_out_of_date_step_fails_the_input_check_no_run_is_created_or_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With force=True, under which pytask's dry-run checks no step's inputs, a jobmon build of one step whose root input file is missing reports that step FAIL and exits FAILED, never calls the Jobmon environment check, binds no plan and creates no directory under <root>/.pytask/jobmon."""
@@ -795,7 +795,7 @@ def test_when_every_stale_step_fails_the_input_check_no_run_is_created_or_bound(
     assert not artifacts.path_for("x.parquet").exists()
 
 
-def test_a_missing_input_after_a_stale_step_gets_the_outcomes_of_a_local_build(
+def test_a_missing_input_after_an_out_of_date_step_gets_the_outcomes_of_a_local_build(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
     """The pipeline a -> y -> z -> w and an unrelated step u, with y's root input file missing, built once locally and once with jobmon=True under separate roots, reports y FAIL and both z and w SKIP_PREVIOUS_FAILED in both builds."""
@@ -871,7 +871,7 @@ def test_stop_after_first_failure_ends_the_input_check_and_submits_nothing(
 def test_a_step_that_cannot_run_on_a_node_fails_naming_it_and_nothing_is_submitted(
     tmp_path: Path, run: str, fake_jobmon: FakeJobmon
 ) -> None:
-    """A stale step whose python_step target is in __main__ or is a lambda, or whose run is a hand-built callable, reports FAIL with a message naming the step; no plan is bound, no run directory exists, and no step body ran."""
+    """An out-of-date step whose python_step target is in __main__ or is a lambda, or whose run is a hand-built callable, reports FAIL with a message naming the step; no plan is bound, no run directory exists, and no step body ran."""
     task, product = _refused_step(registry(tmp_path), run)
     root = tmp_path / "state"
 
@@ -886,7 +886,7 @@ def test_a_step_that_cannot_run_on_a_node_fails_naming_it_and_nothing_is_submitt
 def test_a_pytask_task_not_built_by_the_backend_is_refused_with_a_plain_message(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """A stale pytask task with no TASK_KEY attribute, built with pytask.build and jobmon=True, reports FAIL with a message naming the task and saying it was not built by vivarium.dagger, and no plan is bound."""
+    """A out of date pytask task with no TASK_KEY attribute, built with pytask.build and jobmon=True, reports FAIL with a message naming the task and saying it was not built by vivarium.dagger, and no plan is bound."""
     product = tmp_path / "foreign.txt"
     task = TaskWithoutPath(
         name="foreign_task",
@@ -909,7 +909,7 @@ def test_a_pytask_task_not_built_by_the_backend_is_refused_with_a_plain_message(
 def test_a_step_whose_arguments_cannot_be_loaded_is_refused_with_a_plain_message(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """A stale step with an input node whose load raises on the controller reports FAIL with a message naming the step and no chained error or traceback, no plan is bound, and no run directory exists."""
+    """An out-of-date step with an input node whose load raises on the controller reports FAIL with a message naming the step and no chained error or traceback, no plan is bound, and no run directory exists."""
     artifacts = registry(tmp_path)
     task = python_step(
         step_targets.constant,
@@ -956,10 +956,10 @@ def test_a_refusal_shows_its_reason_once_with_no_chained_error_or_traceback(
     assert output.count(squashed("it is a lambda")) == 1, captured.out
 
 
-def test_a_refused_step_stops_every_other_stale_step_from_being_submitted(
+def test_a_refused_step_stops_every_other_out_of_date_step_from_being_submitted(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """When two of three independent stale steps are refused, each for a different reason, the build exits FAILED, each refused step reports FAIL with a message naming it, no plan is bound, and the third step's output is not written."""
+    """When two of three independent out-of-date steps are refused, each for a different reason, the build exits FAILED, each refused step reports FAIL with a message naming it, no plan is bound, and the third step's output is not written."""
     artifacts = registry(tmp_path)
     refused, _ = _refused_step(artifacts, "lambda")
     also_refused, _ = _refused_step(artifacts, "hand_built", name="second_refused")
@@ -980,7 +980,7 @@ def test_a_refused_step_stops_every_other_stale_step_from_being_submitted(
 
 @pytest.mark.usefixtures("fake_jobmon")
 def test_each_run_writes_its_recipes_into_a_new_run_directory(tmp_path: Path) -> None:
-    """A jobmon build creates exactly one directory under <root>/.pytask/jobmon named <YYYYmmdd-HHMMSS>-<6 hex digits>, holding <signature>.payload.json and <signature>.result.json for each stale step."""
+    """A jobmon build creates exactly one directory under <root>/.pytask/jobmon named <YYYYmmdd-HHMMSS>-<6 hex digits>, holding <signature>.payload.json and <signature>.result.json for each out-of-date step."""
     fx = build_fixture(tmp_path)
 
     session = build(fx.tasks, fx.state, jobmon=True)
@@ -1192,7 +1192,7 @@ def test_a_command_step_whose_output_directory_is_missing_succeeds_on_the_node(
 def test_an_output_directory_that_cannot_be_created_fails_the_build_naming_the_step(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_jobmon: FakeJobmon
 ) -> None:
-    """A command step after a stale step, whose output's parent directory cannot be created because its own parent is read-only, makes a jobmon build exit FAILED with a message that starts with the step's name and names the directory, with no traceback, and no plan is bound. pytask's planning does not create the directory, since the step after a stale step is stale without being checked."""
+    """A command step after an out-of-date step, whose output's parent directory cannot be created because its own parent is read-only, makes a jobmon build exit FAILED with a message that starts with the step's name and names the directory, with no traceback, and no plan is bound. pytask's planning does not create the directory, since the step after an out-of-date step is out of date without being checked."""
     artifacts = registry(tmp_path)
     [first] = _steps(artifacts, {"first.parquet": []})
     locked = tmp_path / "locked"
@@ -1291,7 +1291,7 @@ def test_a_failed_jobmon_environment_check_fails_the_build_with_its_message_only
 def test_a_refused_bind_fails_the_build_with_a_plain_message_after_writing_the_recipes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """When the bind of a FakeJobmon subclass raises JobmonBindError with Jobmon's missing-queue message, the build exits FAILED, its output holds a message that names jobmon_cluster and jobmon_resources and quotes the error's message with no traceback, the one run directory holds every stale step's recipe, and no step body ran."""
+    """When the bind of a FakeJobmon subclass raises JobmonBindError with Jobmon's missing-queue message, the build exits FAILED, its output holds a message that names jobmon_cluster and jobmon_resources and quotes the error's message with no traceback, the one run directory holds every out-of-date step's recipe, and no step body ran."""
     fx = build_fixture(tmp_path)
     jobmon = _RefusingBind()
 
@@ -1315,7 +1315,7 @@ def test_a_refused_bind_fails_the_build_with_a_plain_message_after_writing_the_r
     assert not any(fx.registry.path_for(step).exists() for step in fx.steps)
 
 
-def test_a_build_with_nothing_stale_does_not_check_the_jobmon_environment(
+def test_a_build_with_nothing_out_of_date_does_not_check_the_jobmon_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When every step is unchanged, a jobmon build exits OK even though check_environment would raise."""
@@ -1455,7 +1455,7 @@ def test_an_invalid_jobmon_timeout_fails_the_build_before_anything_is_written(
     assert _run_directories(fx.state) == []
 
 
-def test_a_build_with_nothing_stale_does_not_work_out_the_timeout(
+def test_a_build_with_nothing_out_of_date_does_not_work_out_the_timeout(
     tmp_path: Path, fake_jobmon: FakeJobmon, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With get_workflow_timeout_seconds monkeypatched to raise, a second bridged build of unchanged steps with stable code identities succeeds without calling it."""

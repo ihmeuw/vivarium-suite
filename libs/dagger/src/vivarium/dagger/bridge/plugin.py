@@ -4,7 +4,7 @@ pytask loads this module in every run through the ``vivarium_dagger_bridge`` ent
 point, so it imports only pytask and the standard library. In a dry run, such as a
 preview, it keeps pytask from saving its file-hash cache, ``.pytask/file_hashes.json``,
 so the dry run writes nothing under the root of a build that has run. Otherwise it
-does nothing unless a build sets ``jobmon=True``. Such a build runs its stale steps
+does nothing unless a build sets ``jobmon=True``. Such a build runs its out-of-date steps
 through :mod:`~vivarium.dagger.bridge.execute` as one Jobmon workflow, unless it is a
 dry run, an explanation, or runs under the debugger or a trace
 (:data:`LOCAL_ONLY_MODES`), which stay in the build's process.
@@ -13,7 +13,7 @@ dry run, an explanation, or runs under the debugger or a trace
 pytask's configuration, so a build sets the bridge's keys there:
 
 ``jobmon``
-    Run the stale steps through Jobmon. The default is ``False``.
+    Run the out-of-date steps through Jobmon. The default is ``False``.
 ``jobmon_cluster``
     The Jobmon cluster to run on, such as ``"slurm"`` or ``"multiprocess"``. The default
     is :data:`DEFAULT_CLUSTER`.

@@ -505,7 +505,7 @@ def test_max_failures_still_settles_every_step(tmp_path: Path) -> None:
 
 
 def test_steps_that_fail_the_input_check_are_not_reported_again(tmp_path: Path) -> None:
-    """In a bridged build where one stale step fails the bridge's input check (its input is missing) and an unrelated step runs, the failed step and the stale step after it each have exactly one report, and FakeJobmon's plan holds only the unrelated step."""
+    """In a bridged build where one out-of-date step fails the bridge's input check (its input is missing) and an unrelated step runs, the failed step and the out-of-date step after it each have exactly one report, and FakeJobmon's plan holds only the unrelated step."""
     artifacts, tasks = _missing_input_steps(tmp_path)
     jobmon = FakeJobmon()
 
@@ -586,7 +586,7 @@ def test_a_refused_bind_writes_no_state_file(tmp_path: Path) -> None:
 def test_two_builds_in_a_row_write_two_distinct_state_files(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """Two bridged builds of the same always-stale steps, run back to back, leave two state files in two run directories, each 'finished'."""
+    """Two bridged builds of the same always-out-of-date steps, run back to back, leave two state files in two run directories, each 'finished'."""
     tasks = chain_and_independent(registry(tmp_path))
     root = build_root(tmp_path)
 
@@ -622,7 +622,7 @@ def test_the_next_build_after_a_stop_runs_exactly_the_steps_not_recorded(
 def test_with_the_default_code_identity_the_next_build_runs_every_step_again(
     tmp_path: Path,
 ) -> None:
-    """With the default always-stale code identity, after a build of a -> b -> c plus d in which b fails on its node, the next bridged build binds a plan of all four steps."""
+    """With the default always-out-of-date code identity, after a build of a -> b -> c plus d in which b fails on its node, the next bridged build binds a plan of all four steps."""
     chain_build(tmp_path, FakeJobmon(), failing={B})
     jobmon = FakeJobmon()
 

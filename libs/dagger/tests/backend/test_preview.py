@@ -123,7 +123,7 @@ def test_preview_writes_no_output(
     converged: tuple[list[Task], Path, Path, Path],
 ) -> None:
     tasks, root, raw, artifact = converged
-    raw.write_text("two\n")  # make the pipeline stale
+    raw.write_text("two\n")  # make the pipeline out of date
     before = artifact.read_text()
     preview(tasks, root)
     assert artifact.read_text() == before  # dry-run rebuilt nothing
@@ -345,7 +345,7 @@ def test_a_preview_after_a_build_changes_no_file_under_the_root(tmp_path: Path) 
 def test_a_preview_after_an_input_changed_changes_no_file_under_the_root(
     tmp_path: Path,
 ) -> None:
-    """After build(), an edit to the root input and preview() that reports the steps as stale: every file under the root keeps its bytes and modification time."""
+    """After build(), an edit to the root input and preview() that reports the steps as out of date: every file under the root keeps its bytes and modification time."""
     tasks, root, raw, _artifact = _converge(tmp_path)
     raw.write_text("two\n")
     age_files(root)

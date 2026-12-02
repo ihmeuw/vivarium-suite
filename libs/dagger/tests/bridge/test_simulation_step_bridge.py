@@ -275,7 +275,7 @@ def test_a_psimulate_that_exits_non_zero_under_fake_jobmon_gets_the_bridge_line(
     assert len(simulation.calls()) == 1
 
 
-def test_a_stale_message_file_is_not_read_when_the_env_is_gone_on_the_node(
+def test_a_leftover_message_file_is_not_read_when_the_env_is_gone_on_the_node(
     simulation: _Simulation, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """After a bridged run that fails through the check and leaves the message file, a second bridged run under a FakeJobmon subclass that removes the stub env before running raises StepFailed whose line is the FileNotFoundError description and holds none of the earlier counts message."""
