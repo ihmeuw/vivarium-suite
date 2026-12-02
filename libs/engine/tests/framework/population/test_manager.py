@@ -583,13 +583,30 @@ class TestPopulationManagerWrites:
             {"a_bool": True, "an_int": 7, "a_string": "spam"}, index=staged_index
         )
 
-        pies_and_cubes_pop_mgr.initialize(data)
+        def initializer(pop_data: SimulantData) -> None:
+            pass
+
+        pies_and_cubes_pop_mgr._registered_initializers[initializer] = list(data.columns)
+        pies_and_cubes_pop_mgr._running_initializer = initializer
+
+        pies_and_cubes_pop_mgr.initialize(data, "test_component")
 
         staged = pies_and_cubes_pop_mgr.staged_simulants
         pd.testing.assert_frame_equal(staged, data)
         # Writing into rows could not have created these, let alone at these dtypes.
         assert staged["a_bool"].dtype == np.dtype("bool")
         assert staged["an_int"].dtype == np.dtype("int64")
+
+    def test_initialize_outside_an_initializer_raises(
+        self, pies_and_cubes_pop_mgr: PopulationManager, original: pd.DataFrame
+    ) -> None:
+        staged_index = pd.RangeIndex(len(original), len(original) + 3)
+        pies_and_cubes_pop_mgr._staged_simulants = pd.DataFrame(index=staged_index)
+
+        with pytest.raises(PopulationError, match="only be initialized by an initializer"):
+            pies_and_cubes_pop_mgr.initialize(
+                pd.DataFrame({"pi": 1.0}, index=staged_index), "test_component"
+            )
 
     def test_partial_index_writes_only_those_rows(
         self, pies_and_cubes_pop_mgr: PopulationManager, original: pd.DataFrame
@@ -895,6 +912,109 @@ def test_a_pass_must_initialize_every_registered_column() -> None:
 
     with pytest.raises(PopulationError, match="not actually created"):
         sim.step()
+
+
+class TwoInitializers(Component):
+    """Register ``first`` and ``second`` to separate initializers, run in that order."""
+
+    def __init__(self, first_writes: list[str], second_writes: list[str]) -> None:
+        super().__init__()
+        self.first_writes = first_writes
+        self.second_writes = second_writes
+
+    @property
+    def columns_created(self) -> list[str]:
+        return ["first", "second"]
+
+    def setup(self, builder: Builder) -> None:
+        builder.population.register_initializer(
+            initializer=self.initialize_first, columns="first"
+        )
+        builder.population.register_initializer(
+            initializer=self.initialize_second,
+            columns="second",
+            required_resources=["first"],
+        )
+
+    def initialize_first(self, pop_data: SimulantData) -> None:
+        self._write(self.first_writes, pop_data.index)
+
+    def initialize_second(self, pop_data: SimulantData) -> None:
+        self._write(self.second_writes, pop_data.index)
+
+    def _write(self, columns: list[str], index: pd.Index[int]) -> None:
+        if columns:
+            self.population_view.initialize(
+                pd.DataFrame({column: 1.0 for column in columns}, index=index)
+            )
+
+
+def test_each_initializer_creates_its_own_columns() -> None:
+    sim = Simulation(components=[TwoInitializers(["first"], ["second"])])
+    assert {"first", "second"} == set(sim._population.private_columns.columns)
+
+
+@pytest.mark.parametrize(
+    "first_writes, second_writes, match",
+    [
+        pytest.param(
+            [],
+            ["first", "second"],
+            "Component 'two_initializers\\..*' initializer 'initialize_second' "
+            "attempted to initialize the following columns that it did not register: "
+            "\\['first'\\]",
+            id="sibling creates the column",
+        ),
+        pytest.param(
+            ["first", "second"],
+            [],
+            "Component 'two_initializers\\..*' initializer 'initialize_first' "
+            "attempted to initialize the following columns that it did not register: "
+            "\\['second'\\]",
+            id="creates a sibling's column",
+        ),
+    ],
+)
+def test_an_initializer_may_only_create_the_columns_it_registered(
+    first_writes: list[str], second_writes: list[str], match: str
+) -> None:
+    """The component's view allows all of its columns, so only the initializer can tell."""
+    with pytest.raises(PopulationError, match=match):
+        Simulation(components=[TwoInitializers(first_writes, second_writes)])
+
+
+def test_an_initializer_added_only_as_a_resource_may_not_initialize() -> None:
+    class ResourceOnlyInitializer(Component):
+        @property
+        def columns_created(self) -> list[str]:
+            return ["first"]
+
+        def setup(self, builder: Builder) -> None:
+            builder.population.register_initializer(
+                initializer=self.initialize_first, columns="first"
+            )
+            builder.resources.add_private_columns(
+                initializer=self.initialize_unregistered,
+                columns=[],
+                required_resources=["first"],
+            )
+
+        def initialize_first(self, pop_data: SimulantData) -> None:
+            self.population_view.initialize(
+                pd.Series(1.0, index=pop_data.index, name="first")
+            )
+
+        def initialize_unregistered(self, pop_data: SimulantData) -> None:
+            self.population_view.initialize(
+                pd.Series(2.0, index=pop_data.index, name="first")
+            )
+
+    with pytest.raises(
+        PopulationError,
+        match="initializer 'initialize_unregistered' attempted to initialize columns but "
+        "was not registered",
+    ):
+        Simulation(components=[ResourceOnlyInitializer()])
 
 
 class EarlyReader(Component):

@@ -221,7 +221,10 @@ initializers via :meth:`~vivarium.engine.framework.population.interface.Populati
 passing in the index of the newly created simulants. These functions generally proceed
 by using population views to dictate the state of the newly created simulants they
 are responsible for. It is the only time creating columns in the state table is
-acceptable.
+acceptable. Each initializer must create exactly the columns it registered. If an
+initializer attempts to create a column it did not register, or fails to create a
+column it did register, the population manager raises a
+:class:`~vivarium.engine.framework.population.exceptions.PopulationError`.
 
 Only once every initializer has run is the staged frame appended to the state table.
 Deferring the append keeps the existing simulants' columns untouched while the new

@@ -365,7 +365,7 @@ class PopulationView:
                 f"'{self._component.name}' is missing updates for {missing_pops} simulants."
             )
 
-        self._manager.initialize(data_df)
+        self._manager.initialize(data_df, self._component.name)
 
     @overload
     def update(
