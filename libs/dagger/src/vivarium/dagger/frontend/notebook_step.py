@@ -39,7 +39,7 @@ SIGHUP. The directory is left behind when the shell is stopped by SIGKILL. It is
 and safe to delete; a later run neither uses nor removes it.
 
 The command, including every parameter value and path, is hashed with the step, so a
-changed parameter marks the step stale. Code identity defaults to always-stale, as for
+changed parameter marks the step out of date. Code identity defaults to always out of date, as for
 :func:`~vivarium.dagger.frontend.python_step.python_step`, so in this cut a notebook
 step re-runs on every build.
 """
@@ -247,7 +247,7 @@ def notebook_step(
         values,
     )
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=command,

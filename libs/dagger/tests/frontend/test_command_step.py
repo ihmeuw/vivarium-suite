@@ -1091,7 +1091,7 @@ def test_outputs_from_an_earlier_run_are_not_removed_before_the_command_runs(
 ) -> None:
     """A command that appends a line to its output, run on two builds, leaves two lines in the output."""
     for _ in range(2):
-        # The step's code identity is always stale, so it runs on each build.
+        # The step's code identity is always out of date, so it runs on each build.
         pipeline, product = _one_step(tmp_path, "echo again >> {out}")
         assert run(pipeline) == {"step": TaskOutcome.SUCCESS}
 

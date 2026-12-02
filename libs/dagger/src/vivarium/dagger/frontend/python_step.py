@@ -14,7 +14,7 @@ The task's ``run`` is a :class:`PythonStepRun`, a data-only object rather than a
 closure, so the same step can be rebuilt in another process from the target's
 import reference (:func:`target_reference`) and the output suffix or suffixes.
 
-Code identity defaults to always-stale: a per-target code fingerprint is deferred,
+Code identity defaults to always out of date: a per-target code fingerprint is deferred,
 so in this cut a step re-runs on every build.
 """
 
@@ -463,7 +463,7 @@ def python_step(
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=run,
@@ -536,7 +536,7 @@ def _compile_outputs(
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=PythonStepRun(target, suffixes),

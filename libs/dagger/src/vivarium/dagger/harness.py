@@ -1,11 +1,11 @@
-"""A shared test harness for staleness scenarios.
+"""A shared test harness for scenarios about which steps run again.
 
 The harness supplies a small ``python_step`` pipeline, a one-change perturbation
-context manager, and plan/run helpers that the per-feature staleness scenarios
+context manager, and plan/run helpers that the per-feature scenarios
 assert against. It is importable and runs without the cluster extra -- it drives
 the backend ``build``/``preview`` directly.
 
-Every step defaults to an always-stale code identity, so it re-runs on every build.
+Every step defaults to an always-out-of-date code identity, so it re-runs on every build.
 :func:`stable_code_id` gives a step a fixed code identity instead, so scenarios can
 exercise skipping, forcing, and resuming before steps can declare a code fingerprint.
 
@@ -13,7 +13,7 @@ exercise skipping, forcing, and resuming before steps can declare a code fingerp
 through the bridge's node runner with no Jobmon server. It can also stop the run as Jobmon
 does when it raises, or interrupt it with SIGTERM or a ``KeyboardInterrupt``.
 
-The selective-staleness assertions (perturb one input, exactly its cone re-runs) are not
+The assertions for selective re-runs (perturb one input, exactly its cone re-runs) are not
 here yet; they arrive with the code fingerprint.
 """
 
@@ -40,7 +40,7 @@ from vivarium.dagger.bridge import _jobmon_adapter
 from vivarium.dagger.bridge._jobmon_adapter import JobmonRun, PlanEntry
 from vivarium.dagger.frontend.python_step import python_step
 
-# TODO(MIC-7760): add selective-staleness scenario helpers once a step can declare a
+# TODO(MIC-7760): add scenario helpers for selective re-runs once a step can declare a
 # code fingerprint.
 
 _ADAPTER_FUNCTIONS = ("check_environment", "bind", "run")
@@ -77,7 +77,7 @@ def stable_code_id(name: str, version: str = "1") -> PNode:
     """Return a code identity whose state is fixed by ``version``.
 
     A task given this ``code_id`` is skipped on a rebuild when nothing else changed, which
-    the always-stale default hides. Scenarios use it to exercise skip, force, and resume;
+    the always-out-of-date default hides. Scenarios use it to exercise skip, force, and resume;
     changing ``version`` stands in for a code edit.
 
     Parameters

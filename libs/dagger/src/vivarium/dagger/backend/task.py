@@ -36,7 +36,7 @@ class Task:
 
     def __post_init__(self) -> None:
         """Reject an empty name or a callable ``run`` with an env, and default an omitted
-        ``code_id`` to always-stale."""
+        ``code_id`` to always out of date."""
         if not self.name:
             raise ValueError(f"Task name must be a non-empty string, got {self.name!r}.")
         if callable(self.run) and self.env is not None:

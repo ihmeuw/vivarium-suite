@@ -64,7 +64,7 @@ class JobmonBindError(RuntimeError):
 
 @dataclass(frozen=True)
 class PlanEntry:
-    """One stale step, ready to become a Jobmon task."""
+    """One out-of-date step, ready to become a Jobmon task."""
 
     signature: str
     """The step's pytask task signature, which also names its recipe and result files."""

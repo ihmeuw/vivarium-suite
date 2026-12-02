@@ -461,7 +461,7 @@ def test_location_input_file_feeds_a_python_step_end_to_end(tmp_path: Path) -> N
     assert product["mean_coverage"].tolist() == pytest.approx([0.45])
 
 
-def test_redelivery_staleness_follows_the_file_contents(tmp_path: Path) -> None:
+def test_out_of_date_after_redelivery_follows_the_file_contents(tmp_path: Path) -> None:
     """After a build, rewriting identical bytes leaves the step current; changing a value makes it would-run, naming the file."""
     path = _deliver(tmp_path, "ethiopia", "coverage.csv")
     task = _mean_step(tmp_path, location_key("ethiopia", "coverage.csv"))

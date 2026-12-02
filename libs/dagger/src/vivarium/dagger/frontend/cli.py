@@ -278,11 +278,11 @@ def force_definition(
     queue: str | None = None,
     max_attempts: int | None = None,
 ) -> None:
-    """Run each of ``steps``, even if it is current, with every other stale step.
+    """Run each of ``steps``, even if it is up to date, with every other out-of-date step.
 
     ``definition``, ``local``, ``project``, ``queue`` and ``max_attempts`` and the
     errors are as for :func:`run_definition`. ``steps`` names the steps to run even if
-    they are current. In this alpha every step is stale, so this runs every step, as
+    they are up to date. In this alpha every step is out of date, so this runs every step, as
     :func:`run_definition` does.
     """
     try:
