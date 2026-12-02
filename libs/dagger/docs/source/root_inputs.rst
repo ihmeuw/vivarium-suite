@@ -26,10 +26,10 @@ and says ``input '<key>' is unresolved: declared as a root input but no file at
 <path>.`` A root input that no step reads is not checked. ``dagger`` does not read the
 file when the definition loads, so any check of its format or columns is the job of
 the function that returns the mapping. In the alpha every step runs on every build
-(see :ref:`what_the_alpha_does`); once a step can be current, a change to a root input's
-contents will make the steps that read it stale. A step cannot produce a key that is a
-root input, or an output at a root input's file or at a folder that holds one, so that
-no step's declared output can overwrite or replace a root input; the ``Pipeline``
+(see :ref:`what_the_alpha_does`); once a step can be up to date, a change to a root
+input's contents will put the steps that read it out of date. A step cannot produce a key
+that is a root input, or an output at a root input's file or at a folder that holds one,
+so that no step's declared output can overwrite or replace a root input; the ``Pipeline``
 refuses such an output, also for a task added with
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`. A command can still write
 files that it does not declare, so this does not stop a command from changing a root

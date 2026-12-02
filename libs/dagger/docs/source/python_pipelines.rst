@@ -41,7 +41,7 @@ This version of ``dagger`` is an alpha. Every step that a step method adds (pyth
 notebook, command and simulation steps) runs on every ``dagger run`` and ``dagger
 force``, both with ``--local`` and through Jobmon. A step cannot yet declare a
 fingerprint of its code, so ``dagger`` gives each such step a new code identity on every
-build, and pytask counts every step as stale. A task added with
+build, and pytask counts every step as out of date. A task added with
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task` keeps the code identity it
 was built with, so it can be skipped. In detail:
 
@@ -271,7 +271,7 @@ example it runs ``population`` and ``adults``, and ``summary.csv`` is not writte
    $ dagger run -c pipeline.py --local
 
 Without ``--until``, ``dagger run`` runs every step, so this run executes all three
-steps again. In the alpha every step is stale on every build (see
+steps again. In the alpha every step is out of date on every build (see
 `What the alpha does`_). Once a step can declare a fingerprint of its code, a step whose
 inputs and code are unchanged since it last succeeded will be skipped.
 
@@ -284,10 +284,10 @@ Forcing a step
 
    $ dagger force -c pipeline.py --local population
 
-``dagger force`` runs each named step, together with every other stale step. In the
-alpha every step is stale, so it runs the same steps as ``dagger run``: in this example,
-all three. It is for later, when a step can be current: it will then run a named step
-that a run would skip.
+``dagger force`` runs each named step, together with every other step that is out of
+date. In the alpha every step is out of date, so it runs the same steps as ``dagger
+run``: in this example, all three. It is for later, when a step can be up to date: it
+will then run a named step that a run would skip.
 
 .. _running_through_jobmon:
 
@@ -821,8 +821,8 @@ environment ``dagger`` runs in put first, so that the command finds that environ
 from a particular one, so that both kinds of run find the same tool.
 
 Like every step in the alpha, a command step runs on every build. Once a step can
-declare a fingerprint of its code, a changed command, or a change to any input, will make
-the step stale, but a change to a script that the command runs will not unless the
+declare a fingerprint of its code, a changed command, or a change to any input, will put
+the step out of date, but a change to a script that the command runs will not unless the
 script is an input. Declaring the script as a root input and passing it through a
 placeholder, as the example does with ``{script}``, prepares for that.
 

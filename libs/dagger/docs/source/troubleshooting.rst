@@ -387,7 +387,7 @@ A run with --until runs more than the named step
 ------------------------------------------------
 
 ``--until STEP`` runs ``STEP`` and every step that it depends on, directly or through
-other steps. In the alpha no step that a step method adds is ever current, so all of
+other steps. In the alpha no step that a step method adds is ever up to date, so all of
 those steps run, on every run. Give ``--until`` more than once to run what any of the
 named steps needs. To see which steps a run would include before you start it:
 

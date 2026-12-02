@@ -453,11 +453,11 @@ def force(
     queue: str | None,
     max_attempts: int | None,
 ) -> None:
-    """Run each STEP of a pipeline definition, with every other stale step.
+    """Run each STEP of a pipeline definition, with every other step that is out of date.
 
-    In this alpha every step is stale, so this runs the same steps as 'run'; once a step
-    can be current, a named STEP will run even then. The steps run through Jobmon, or
-    in this process with --local. -P/--project, -q/--queue and -m/--max-attempts are as
+    In this alpha every step is out of date, so this runs the same steps as 'run'; once a
+    step can be up to date, a named STEP will run even then. The steps run through Jobmon,
+    or in this process with --local. -P/--project, -q/--queue and -m/--max-attempts are as
     for 'run' and apply only to a run through Jobmon.
     """
     ctx = click.get_current_context()
