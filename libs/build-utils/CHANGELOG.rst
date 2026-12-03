@@ -1,22 +1,14 @@
 **4.16.0 - 12/02/26**
 
-- Add a ``uv_lock`` option to ``reusable_pipeline`` that builds each Python version's
-  environment from the repo's ``uv.lock`` with ``uv sync --locked --no-editable``, using
-  a pinned uv and a uv-managed Python. It cannot be combined with ``deployable``
-- Add a ``uv_git_credentials_id`` option to ``reusable_pipeline``, so ``uv_lock`` builds
-  can clone git sources from private repos
-- Make ``get_vbu_version`` load the build-utils version that a standalone repo's
-  ``uv.lock`` pins, as a release or a commit
-- Make ``make install`` refuse in a standalone repo with a ``uv.lock`` outside Jenkins,
-  and point to ``make build-env``
-- Make ``make help`` list the uv build steps in a standalone repo with a ``uv.lock``, and
-  point to ``make list`` for a repo's own targets
-- Describe uv environments in the README
-- Install uv in Jenkins with Astral's install script instead of pip, through a new
-  ``install_uv`` step. Conda builds get uv in the environment's ``bin``
-- Make ``make install`` require ``uv`` on ``PATH`` instead of installing it with pip
-- Build with ``uv build`` and upload to Artifactory with ``uv publish``, in place of
-  ``build`` and ``twine``
+- Build standalone repos that commit a ``uv.lock`` from that lock. ``reusable_pipeline``
+  gets ``uv_lock`` and ``uv_git_credentials_id`` options, and ``get_vbu_version`` loads
+  the build-utils version the lock pins
+- In those repos, make ``make install`` refuse outside Jenkins and point to
+  ``make build-env``, and make ``make help`` list the uv build steps
+- Install uv without pip. Jenkins uses a new ``install_uv`` step, and ``make install``
+  needs ``uv`` on ``PATH``
+- Build and publish packages with ``uv build`` and ``uv publish`` instead of ``build``
+  and ``twine``
 
 **4.14.5 - 12/02/26**
 
