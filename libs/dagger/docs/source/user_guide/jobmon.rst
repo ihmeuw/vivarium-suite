@@ -114,7 +114,7 @@ run, and ``dagger`` exits with status 1.
 
 Only one run through Jobmon works on a pipeline's root at a time. A second one, from you
 or from another user, stops before it plans anything, prints the lock file and who holds
-it, and exits with status 1. A run with ``--local`` and a preview take no lock.
+it, and exits with status 1. A run with ``--local`` and a plan take no lock.
 
 In a Slurm allocation, ``dagger`` stops waiting for the workflow five minutes before the
 allocation ends, records the steps that finished, and reports the others. Running the

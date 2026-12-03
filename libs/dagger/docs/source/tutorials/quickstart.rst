@@ -4,7 +4,7 @@
 Quickstart
 ==========
 
-This tutorial writes a pipeline definition with three steps, previews it, runs it on your
+This tutorial writes a pipeline definition with three steps, plans it, runs it on your
 own machine, and looks at what the run wrote. It needs no cluster. The library's tests run
 each command on this page, on a copy of the same file.
 
@@ -38,15 +38,15 @@ the ``population`` step writes, so ``dagger`` runs ``population`` first. When a 
 its function gets the path of each input file as the argument that ``inputs`` names, and
 ``dagger`` saves the table that the function returns.
 
-Preview the run
----------------
+Plan the run
+------------
 
-Run each command from the folder that holds ``pipeline.py``. ``dagger preview`` shows
+Run each command from the folder that holds ``pipeline.py``. ``dagger inspect plan`` shows
 which steps a run would execute, and why. It runs no step:
 
 .. code-block:: console
 
-   $ dagger preview -c pipeline.py
+   $ dagger inspect plan -c pipeline.py
 
 Before the first run, it prints::
 
@@ -115,12 +115,13 @@ the state that ``dagger`` keeps about the run. ``summary.csv`` holds the number 
 Look at the pipeline
 --------------------
 
-``dagger show`` prints what each step reads, writes and runs. With a step name, it prints
+``dagger inspect steps`` prints what each step reads, writes and runs. With a step name,
+it prints
 only that step:
 
 .. code-block:: console
 
-   $ dagger show -c pipeline.py summary
+   $ dagger inspect steps -c pipeline.py summary
 
 If the folder is ``/home/user/model``, it prints::
 
@@ -129,11 +130,11 @@ If the folder is ``/home/user/model``, it prints::
      output 'summary.csv' at /home/user/model/output/example/summary.csv
      calls  pipeline:total_adults
 
-``dagger graph`` draws the steps and the files between them to a file:
+``dagger inspect graph`` draws the steps and the files between them to a file:
 
 .. code-block:: console
 
-   $ dagger graph -c pipeline.py graph.mmd
+   $ dagger inspect graph -c pipeline.py graph.mmd
 
 ``graph.mmd`` holds Mermaid text, which GitHub, VS Code's Markdown preview and JupyterLab
 draw as a picture. :ref:`drawing_a_graph` shows the text for this pipeline and lists the

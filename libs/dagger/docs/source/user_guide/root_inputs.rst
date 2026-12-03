@@ -150,7 +150,7 @@ All problems are reported together, grouped by location, as one
 :class:`~vivarium.dagger.frontend.root_inputs.LocationInputError` that names each
 file's expected path. Because the check runs when the pipeline is defined, one location
 whose data has not arrived means the pipeline cannot be defined, so nothing can be
-built or previewed until its data is delivered or the location is removed from the
+built or planned until its data is delivered or the location is removed from the
 list.
 
 Reading a file in a step

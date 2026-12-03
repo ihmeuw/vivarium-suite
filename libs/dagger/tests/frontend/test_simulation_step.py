@@ -1,5 +1,5 @@
 """Tests of ``simulation_step``: the task it returns, its command and options, its
-definition-time errors, and runs through ``run``, ``preview`` and the ``dagger`` command
+definition-time errors, and runs through ``run``, ``plan`` and the ``dagger`` command
 with a stub ``psimulate`` (see ``tests.frontend.simulations``)."""
 
 import hashlib
@@ -48,20 +48,14 @@ from vivarium.dagger.backend.build import (
     COLLECT_SIMULATION_VARIABLE,
 )
 from vivarium.dagger.backend.nodes import AlwaysStaleNode, RunDirectoryNode, file_node
-from vivarium.dagger.backend.preview import Reason, StepPreview
+from vivarium.dagger.backend.plan import Reason, StepPlan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.cli import dagger
-from vivarium.dagger.frontend import (
-    PipelineError,
-    StepFailed,
-    _collect_simulation,
-    preview,
-    run,
-)
+from vivarium.dagger.frontend import PipelineError, StepFailed, _collect_simulation, plan, run
 from vivarium.dagger.frontend._collect_simulation import _MESSAGE_FILE, _SENTINEL
 from vivarium.dagger.frontend.builder import Pipeline, _PipelineSnapshot, freeze
-from vivarium.dagger.frontend.execution import _preview, _run
+from vivarium.dagger.frontend.execution import _plan, _run
 from vivarium.dagger.frontend.notebook_step import notebook_step
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.frontend.simulation_step import (
@@ -1336,12 +1330,12 @@ def test_describe_simulation_failure_gives_the_bridge_line_without_a_message_fil
 # Staleness, with a stable code identity on every step
 
 
-def _reasons(plan: list[StepPreview]) -> dict[str, list[Reason]]:
+def _reasons(plan: list[StepPlan]) -> dict[str, list[Reason]]:
     """Map each planned step's name to its reasons."""
     return {step.name: step.reasons for step in plan}
 
 
-def _would_run(plan: list[StepPreview]) -> set[str]:
+def _would_run(plan: list[StepPlan]) -> set[str]:
     """Return the names of the planned steps that would run."""
     return {step.name for step in plan if step.would_run}
 
@@ -1377,10 +1371,10 @@ def test_removing_the_sentinel_runs_the_simulation_and_its_consumer_again(
     assert (model.run_dir / _SENTINEL).is_file()
 
 
-def test_a_changed_sentinel_makes_preview_report_the_run_directory_changed_and_a_cascade(
+def test_a_changed_sentinel_makes_plan_report_the_run_directory_changed_and_a_cascade(
     model: _Model,
 ) -> None:
-    """After other content is written to the sentinel, preview reports both steps would run, the simulation step's reasons include Reason("run directory 'sims/toy'", "changed"), the consumer's are [Reason("step 'sims/toy'", "cascade")], and no reason holds the run directory's path."""
+    """After other content is written to the sentinel, plan reports both steps would run, the simulation step's reasons include Reason("run directory 'sims/toy'", "changed"), the consumer's are [Reason("step 'sims/toy'", "cascade")], and no reason holds the run directory's path."""
     p = Pipeline(model.base / "out", "run1", state=model.state)
     p.add_simulation_step(
         spec=model.spec,
@@ -1392,13 +1386,13 @@ def test_a_changed_sentinel_makes_preview_report_the_run_directory_changed_and_a
     p.add_python_step(
         summarize_run, inputs={"simulation": _KEY}, outputs=_SUMMARY_KEY, name=_CONSUMER
     )
-    # The step methods wire the steps through the pipeline's registry, so the preview
+    # The step methods wire the steps through the pipeline's registry, so the plan
     # names the run directory by key.
     pipeline = stable_snapshot(p)
     assert _run(pipeline) == {_KEY: TaskOutcome.SUCCESS, _CONSUMER: TaskOutcome.SUCCESS}
     (model.run_dir / _SENTINEL).write_text('{"run_id": "written by hand"}')
 
-    plan = _preview(pipeline)
+    plan = _plan(pipeline)
 
     reasons = _reasons(plan)
     assert _would_run(plan) == {_KEY, _CONSUMER}
@@ -1410,27 +1404,27 @@ def test_a_changed_sentinel_makes_preview_report_the_run_directory_changed_and_a
             assert model.run_dir.as_posix() not in reason.node, reason
 
 
-def test_a_changed_option_makes_preview_report_the_command_changed(model: _Model) -> None:
-    """After an option changes, preview reports the simulation step would run with "command of 'sims/toy'" among its reasons."""
+def test_a_changed_option_makes_plan_report_the_command_changed(model: _Model) -> None:
+    """After an option changes, plan reports the simulation step would run with "command of 'sims/toy'" among its reasons."""
     _first_run(model, _pipeline(model, stable=True))
     changed = _pipeline(model, stable=True, options={**_OPTIONS, "queue": "all.q"})
 
-    plan = preview(changed)
+    planned = plan(changed)
 
-    assert _KEY in _would_run(plan)
-    assert Reason(f"command of {_KEY!r}", "changed") in _reasons(plan)[_KEY]
+    assert _KEY in _would_run(planned)
+    assert Reason(f"command of {_KEY!r}", "changed") in _reasons(planned)[_KEY]
 
 
-def test_an_edited_spec_makes_preview_report_the_spec_changed(model: _Model) -> None:
-    """After the spec file is edited, preview reports the simulation step would run with the spec's path among its changed reasons."""
+def test_an_edited_spec_makes_plan_report_the_spec_changed(model: _Model) -> None:
+    """After the spec file is edited, plan reports the simulation step would run with the spec's path among its changed reasons."""
     pipeline = _pipeline(model, stable=True)
     _first_run(model, pipeline)
 
     with Perturbed(model.spec, b"\n# an edit to the spec\n"):
-        plan = preview(pipeline)
+        planned = plan(pipeline)
 
-    assert _KEY in _would_run(plan)
-    assert Reason(model.spec.resolve().as_posix(), "changed") in _reasons(plan)[_KEY]
+    assert _KEY in _would_run(planned)
+    assert Reason(model.spec.resolve().as_posix(), "changed") in _reasons(planned)[_KEY]
 
 
 def test_forcing_the_simulation_rewrites_the_sentinel_and_reruns_the_consumer(
@@ -1559,9 +1553,9 @@ def test_dagger_run_of_a_copy_of_the_example_succeeds_with_the_stub_env(
     assert summary_values(summary) == deaths_by_draw()
 
 
-def test_dagger_preview_of_a_copy_of_the_example_lists_both_steps(example: _Example) -> None:
-    """'dagger preview -c <copy>/pipeline.py' exits 0 and lists 'sims/toy' and 'summary'."""
-    result = _dagger("preview", "-c", str(example.definition))
+def test_dagger_plan_of_a_copy_of_the_example_lists_both_steps(example: _Example) -> None:
+    """'dagger inspect plan -c <copy>/pipeline.py' exits 0 and lists 'sims/toy' and 'summary'."""
+    result = _dagger("inspect", "plan", "-c", str(example.definition))
 
     assert result.exit_code == 0, _shown(result)
     listed = {

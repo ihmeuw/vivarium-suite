@@ -9,7 +9,7 @@ import pytest
 from pytask import ExitCode, TaskOutcome
 
 from vivarium.dagger.backend.build import TaskExited
-from vivarium.dagger.backend.preview import PlanFailed
+from vivarium.dagger.backend.plan import PlanFailed
 from vivarium.dagger.frontend.execution import RunInterrupted, StepExited, StepFailed
 
 
@@ -145,7 +145,7 @@ def test_plan_failed_survives_copy_deepcopy_and_pickle(
     round_trip: Callable[[BaseException], BaseException],
 ) -> None:
     """A PlanFailed with a message and exit code FAILED comes back from copy.copy, copy.deepcopy and a pickle round trip with the same str() and exit_code."""
-    message = "preview could not build the plan: a cycle"
+    message = "could not build the plan: a cycle"
     error = PlanFailed(message, exit_code=ExitCode.FAILED)
 
     copied = round_trip(error)

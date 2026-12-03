@@ -9,7 +9,7 @@ Command line interface for ``dagger``.
 pipeline definition (``path/to/file.py`` or ``package.module``, either optionally
 followed by ``:function``), and the command uses the matching frontend. A YAML workflow
 runs through Jobmon as :doc:`/reference/yaml_runner` describes. A pipeline definition is
-run, previewed, forced, shown or drawn as :doc:`/reference/commands` describes; ``run``
+run, planned, forced, shown or drawn as :doc:`/reference/commands` describes; ``run``
 and ``force`` run its steps through Jobmon, or in this process with ``--local``. In this
 alpha every step of a definition runs on every run.
 
@@ -32,7 +32,7 @@ from vivarium.dagger.frontend import cli as definitions
 
 # The YAML commands import vivarium.dagger.runner and vivarium.dagger.config inside their
 # bodies, because both import Jobmon, which only the ``cluster`` extra installs. A
-# pipeline definition imports Jobmon only when the bridge runs its workflow, so a preview
+# pipeline definition imports Jobmon only when the bridge runs its workflow, so a plan
 # and a run with --local need no Jobmon.
 
 _YAML_SUFFIXES = (".yaml", ".yml")
@@ -164,7 +164,7 @@ def _require_definition(ctx: click.Context, config: Path | str) -> str:
     """Return ``config`` if it names a pipeline definition; otherwise raise a usage error."""
     if _is_yaml(config):
         raise click.UsageError(
-            f"'dagger {ctx.command.name}' takes a Python pipeline definition, not a "
+            f"'{ctx.command_path}' takes a Python pipeline definition, not a "
             "workflow YAML file.",
             ctx,
         )
@@ -180,11 +180,12 @@ def dagger() -> None:
     or a venv, given by name or prefix path), and runs as one Jobmon workflow; use
     'run' to launch it and 'restart' to resume it from its output directory. A
     pipeline definition is a Python file or module with a function (by default
-    'pipeline') that returns a Pipeline; 'run' runs its steps, 'preview' shows which
-    would run and why, 'force' runs named steps with the rest, 'show' prints what each
-    step reads, writes and runs, and 'graph' draws the steps and the files between them
-    to a file. In this alpha every step runs on every run, and only --until leaves steps
-    out.
+    'pipeline') that returns a Pipeline; 'run' runs its steps, 'force' runs named steps
+    with the rest, and 'inspect' describes the definition without running it: 'inspect
+    plan' shows which steps would run and why, 'inspect steps' prints what each step
+    reads, writes and runs, and 'inspect graph' draws the steps and the files between
+    them to a file. In this alpha every step runs on every run, and only --until leaves
+    steps out.
 
     A pipeline definition's 'run' and 'force' go through Jobmon unless given
     --local. -P/--project and -q/--queue then set the project and queue of every
@@ -386,10 +387,21 @@ def restart(
     )
 
 
-@dagger.command()
+@dagger.group()
+def inspect() -> None:
+    """Describe a pipeline definition without running a step.
+
+    'plan' shows which steps a run would execute and why, 'steps' prints what each step
+    reads, writes and runs, and 'graph' draws the steps and the files between them to a
+    file.
+    """
+    pass
+
+
+@inspect.command()
 @_with_config
 @_with_until
-def preview(config: Path | str, until: tuple[str, ...]) -> None:
+def plan(config: Path | str, until: tuple[str, ...]) -> None:
     """Show which steps of a pipeline definition would run, and why.
 
     Nothing runs and no output file is written; on a pipeline that never ran, the
@@ -398,13 +410,13 @@ def preview(config: Path | str, until: tuple[str, ...]) -> None:
     does not leave out would run.
     """
     definition = _require_definition(click.get_current_context(), config)
-    definitions.preview_definition(definition, until)
+    definitions.plan_definition(definition, until)
 
 
-@dagger.command()
+@inspect.command(name="steps")
 @_with_config
 @click.argument("steps", nargs=-1, metavar="[STEP]...")
-def show(config: Path | str, steps: tuple[str, ...]) -> None:
+def show_steps(config: Path | str, steps: tuple[str, ...]) -> None:
     """Print what each step of a pipeline definition reads, writes and runs.
 
     Each step is printed in the order the definition adds it, with its kind, its env if
@@ -412,15 +424,15 @@ def show(config: Path | str, steps: tuple[str, ...]) -> None:
     python step calls. An input or output line shows its name and, where the pipeline
     knows the file, its file key and absolute path; any other file is shown by its path
     as the step gives it, and a node that is not a file by its name. Given STEPs, only
-    those steps are printed. Nothing runs and nothing is written. As for preview, the
+    those steps are printed. Nothing runs and nothing is written. As for 'plan', the
     command exits with status 2 if a step is added before a step it depends on or steps
     depend on each other in a cycle.
     """
     definition = _require_definition(click.get_current_context(), config)
-    definitions.show_definition(definition, steps)
+    definitions.steps_definition(definition, steps)
 
 
-@dagger.command()
+@inspect.command()
 @_with_config
 @click.argument("output", metavar="FILE", type=click.Path(dir_okay=False, path_type=Path))
 def graph(config: Path | str, output: Path) -> None:
@@ -432,7 +444,7 @@ def graph(config: Path | str, output: Path) -> None:
     each root input a step reads and each output no step reads. There is one edge from a
     step to each step that reads files it writes, labeled with the keys of those files;
     the edges from root inputs and to final outputs have no label. Nothing runs, and FILE
-    is the only file written. As for preview, the command exits with status 2, and writes
+    is the only file written. As for 'plan', the command exits with status 2, and writes
     nothing, if a step is added before a step it depends on or steps depend on each
     other in a cycle.
     """

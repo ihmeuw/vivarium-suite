@@ -38,7 +38,7 @@ from tests.bridge.helpers import (
 )
 from vivarium.dagger.backend.build import build, outcomes
 from vivarium.dagger.backend.nodes import file_node
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry
 from vivarium.dagger.bridge import execute
@@ -599,19 +599,19 @@ def test_a_missing_output_report_shows_only_pytasks_message(tmp_path: Path) -> N
 
 
 @pytest.mark.usefixtures("fake_jobmon")
-def test_editing_a_bridged_output_makes_preview_report_its_step_would_be_executed(
+def test_editing_a_bridged_output_makes_plan_report_its_step_would_be_executed(
     tmp_path: Path,
 ) -> None:
-    """After a bridged build of the harness fixture with stable code identities, appending a byte to the final output makes preview() report the final step WOULD_BE_EXECUTED and its upstream step SKIP_UNCHANGED."""
+    """After a bridged build of the harness fixture with stable code identities, appending a byte to the final output makes plan() report the final step WOULD_BE_EXECUTED and its upstream step SKIP_UNCHANGED."""
     fx = _stable_fixture(tmp_path)
     ran = dict.fromkeys(fx.steps, TaskOutcome.SUCCESS)
     assert outcomes(build(fx.tasks, fx.state, jobmon=True)) == ran
     upstream, final = fx.steps
 
     with Perturbed(fx.registry.path_for(final), b"\0"):
-        plan = {step.name: step.outcome for step in preview(fx.tasks, fx.state)}
+        planned = {step.name: step.outcome for step in plan(fx.tasks, fx.state)}
 
-    assert plan == {
+    assert planned == {
         upstream: TaskOutcome.SKIP_UNCHANGED,
         final: TaskOutcome.WOULD_BE_EXECUTED,
     }

@@ -20,13 +20,13 @@ from tests.frontend.notebooks import broken_env, recorded_errors, write_source_n
 from tests.frontend.pipelines import pipeline_of
 from vivarium.dagger.backend.build import TaskExited
 from vivarium.dagger.backend.nodes import file_node
-from vivarium.dagger.backend.preview import Reason, StepPreview
+from vivarium.dagger.backend.plan import Reason, StepPlan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry
 from vivarium.dagger.bridge.plugin import BRIDGE_KEYS
-from vivarium.dagger.frontend import PipelineError, StepExited, StepFailed, preview, run
+from vivarium.dagger.frontend import PipelineError, StepExited, StepFailed, plan, run
 from vivarium.dagger.frontend.builder import Pipeline, _PipelineSnapshot, freeze
-from vivarium.dagger.frontend.execution import _preview, _run
+from vivarium.dagger.frontend.execution import _plan, _run
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.harness import (
     Fixture,
@@ -165,30 +165,30 @@ def _duplicate_names(tmp_path: Path) -> _PipelineSnapshot:
     return _PipelineSnapshot(tasks, tmp_path / "state")
 
 
-def _errors_from_run_and_preview(pipeline: Pipeline) -> dict[str, PipelineError]:
-    """Return the PipelineError run() and preview() raise for ``pipeline``, keyed by verb."""
+def _errors_from_run_and_plan(pipeline: Pipeline) -> dict[str, PipelineError]:
+    """Return the PipelineError run() and plan() raise for ``pipeline``, keyed by verb."""
     with pytest.raises(PipelineError) as ran:
         run(pipeline)
     with pytest.raises(PipelineError) as planned:
-        preview(pipeline)
-    return {"run": ran.value, "preview": planned.value}
+        plan(pipeline)
+    return {"run": ran.value, "plan": planned.value}
 
 
 def _errors_from_snapshot(snapshot: _PipelineSnapshot) -> dict[str, PipelineError]:
-    """Return the PipelineError _run() and _preview() raise for ``snapshot``, keyed by verb."""
+    """Return the PipelineError _run() and _plan() raise for ``snapshot``, keyed by verb."""
     with pytest.raises(PipelineError) as ran:
         _run(snapshot)
     with pytest.raises(PipelineError) as planned:
-        _preview(snapshot)
-    return {"run": ran.value, "preview": planned.value}
+        _plan(snapshot)
+    return {"run": ran.value, "plan": planned.value}
 
 
-def _outcomes(plan: list[StepPreview]) -> dict[str, TaskOutcome]:
+def _outcomes(plan: list[StepPlan]) -> dict[str, TaskOutcome]:
     """Map each planned step's name to its outcome."""
     return {step.name: step.outcome for step in plan}
 
 
-def _reasons(plan: list[StepPreview]) -> dict[str, list[Reason]]:
+def _reasons(plan: list[StepPlan]) -> dict[str, list[Reason]]:
     """Map each planned step's name to its reasons."""
     return {step.name: step.reasons for step in plan}
 
@@ -198,7 +198,7 @@ def _nodes(reasons: list[Reason]) -> set[str]:
     return {reason.node for reason in reasons}
 
 
-def _assert_no_path(plan: list[StepPreview], tmp_path: Path) -> None:
+def _assert_no_path(plan: list[StepPlan], tmp_path: Path) -> None:
     """Assert that no reason in ``plan`` names its node by an absolute path."""
     for step in plan:
         for reason in step.reasons:
@@ -557,8 +557,8 @@ def test_run_passes_build_keyword_arguments_to_the_backend_build(tmp_path: Path)
     assert not any(fixture.registry.path_for(step).exists() for step in fixture.steps)
 
 
-def test_preview_names_reasons_by_file_key_and_step_label(tmp_path: Path) -> None:
-    """For steps added with the step methods, preview names reasons as file, code of, command of, or step labels, with no absolute path."""
+def test_plan_names_reasons_by_file_key_and_step_label(tmp_path: Path) -> None:
+    """For steps added with the step methods, plan names reasons as file, code of, command of, or step labels, with no absolute path."""
     fixture = build_fixture(tmp_path)
     pipeline = Pipeline(
         tmp_path / "out", "run1", root_inputs=fixture.inputs, state=fixture.state
@@ -574,7 +574,7 @@ def test_preview_names_reasons_by_file_key_and_step_label(tmp_path: Path) -> Non
         name="copy",
     )
 
-    first = preview(pipeline)
+    first = plan(pipeline)
 
     reasons = _reasons(first)
     expected = {"file 'raw'", "file 'mid.parquet'", "code of 'mid.parquet'"}
@@ -586,7 +586,7 @@ def test_preview_names_reasons_by_file_key_and_step_label(tmp_path: Path) -> Non
 
     run(pipeline)
     pd.DataFrame({"n": [4, 5, 6]}).to_parquet(fixture.inputs["raw"])
-    edited = preview(pipeline)
+    edited = plan(pipeline)
 
     assert Reason("file 'raw'", "changed") in _reasons(edited)["mid.parquet"]
     _assert_no_path(edited, tmp_path)
@@ -605,10 +605,10 @@ def _read_csv(source: Path) -> pd.DataFrame:
     return pd.read_csv(source)
 
 
-def test_preview_names_each_output_of_a_python_step_with_several_outputs(
+def test_plan_names_each_output_of_a_python_step_with_several_outputs(
     tmp_path: Path,
 ) -> None:
-    """Before the first run, preview names both outputs of a python step with several outputs by file key; after a run, deleting deaths.csv makes preview name "file 'deaths.csv'" for that step, and its consumer cascades."""
+    """Before the first run, plan names both outputs of a python step with several outputs by file key; after a run, deleting deaths.csv makes plan name "file 'deaths.csv'" for that step, and its consumer cascades."""
     pipeline = Pipeline(tmp_path / "out", "run1", state=tmp_path / "state")
     pipeline.add_python_step(
         _split,
@@ -618,7 +618,7 @@ def test_preview_names_each_output_of_a_python_step_with_several_outputs(
     )
     pipeline.add_python_step(_read_csv, inputs={"source": "deaths.csv"}, outputs="copy.csv")
 
-    first = preview(pipeline)
+    first = plan(pipeline)
 
     assert {"file 'population.parquet'", "file 'deaths.csv'"} <= _nodes(
         _reasons(first)["split"]
@@ -627,7 +627,7 @@ def test_preview_names_each_output_of_a_python_step_with_several_outputs(
 
     run(pipeline)
     _product(pipeline, "deaths.csv").unlink()
-    after = preview(pipeline)
+    after = plan(pipeline)
 
     reasons = _reasons(after)
     assert "file 'deaths.csv'" in _nodes(reasons["split"]), reasons["split"]
@@ -635,87 +635,87 @@ def test_preview_names_each_output_of_a_python_step_with_several_outputs(
     _assert_no_path(after, tmp_path)
 
 
-def test_preview_of_added_tasks_keeps_file_paths(tmp_path: Path) -> None:
-    """For tasks added with add_task, whose keys the pipeline's registry does not know, preview does not fail and file reasons keep pytask's path names."""
+def test_plan_of_added_tasks_keeps_file_paths(tmp_path: Path) -> None:
+    """For tasks added with add_task, whose keys the pipeline's registry does not know, plan does not fail and file reasons keep pytask's path names."""
     fixture = build_fixture(tmp_path)
 
-    plan = preview(pipeline_of(fixture.tasks, fixture.state))
+    planned = plan(pipeline_of(fixture.tasks, fixture.state))
 
     raw = fixture.inputs["raw"].resolve().as_posix()
     mid = fixture.registry.path_for("mid.parquet").as_posix()
-    assert {raw, mid} <= _nodes(_reasons(plan)["mid.parquet"])
-    every = {reason.node for step in plan for reason in step.reasons}
+    assert {raw, mid} <= _nodes(_reasons(planned)["mid.parquet"])
+    every = {reason.node for step in planned for reason in step.reasons}
     assert not any(node.startswith("artifact ") for node in every)
 
 
-def test_preview_only_reports_unselected_steps_as_skip(tmp_path: Path) -> None:
-    """preview(only=[s]) plans s and its ancestors; every other step is SKIP with no reasons."""
+def test_plan_only_reports_unselected_steps_as_skip(tmp_path: Path) -> None:
+    """plan(only=[s]) plans s and its ancestors; every other step is SKIP with no reasons."""
     fixture = build_fixture(tmp_path)
     pipeline = _pipeline(fixture, _report_step(fixture), _side_step(fixture))
 
-    plan = preview(pipeline, only=["final.parquet"])
+    planned = plan(pipeline, only=["final.parquet"])
 
-    assert _outcomes(plan) == {
+    assert _outcomes(planned) == {
         "mid.parquet": TaskOutcome.WOULD_BE_EXECUTED,
         "final.parquet": TaskOutcome.WOULD_BE_EXECUTED,
         "report.parquet": TaskOutcome.SKIP,
         "side.parquet": TaskOutcome.SKIP,
     }
-    reasons = _reasons(plan)
+    reasons = _reasons(planned)
     assert reasons["mid.parquet"] and reasons["final.parquet"]
     assert reasons["report.parquet"] == []
     assert reasons["side.parquet"] == []
 
 
-def test_preview_raises_pipeline_error_when_pytask_cannot_plan(tmp_path: Path) -> None:
-    """Two tasks producing one node make _preview() raise PipelineError carrying pytask's message."""
+def test_plan_raises_pipeline_error_when_pytask_cannot_plan(tmp_path: Path) -> None:
+    """Two tasks producing one node make _plan() raise PipelineError carrying pytask's message."""
     with pytest.raises(PipelineError) as info:
-        _preview(_double_claimed(tmp_path))
+        _plan(_double_claimed(tmp_path))
 
     assert _SAME_OUTPUT in str(info.value)
 
 
-def test_preview_raises_pipeline_error_when_the_backend_rejects_the_tasks(
+def test_plan_raises_pipeline_error_when_the_backend_rejects_the_tasks(
     tmp_path: Path,
 ) -> None:
-    """Two steps sharing a name make _preview() raise PipelineError chained from the backend's ValueError."""
+    """Two steps sharing a name make _plan() raise PipelineError chained from the backend's ValueError."""
     with pytest.raises(PipelineError) as info:
-        _preview(_duplicate_names(tmp_path))
+        _plan(_duplicate_names(tmp_path))
 
     cause = info.value.__cause__
     assert isinstance(cause, ValueError)
     assert "dup" in str(cause)
 
 
-def test_preview_raises_pipeline_error_for_an_unknown_step(tmp_path: Path) -> None:
-    """An unknown name in preview's only raises PipelineError listing the valid step names."""
+def test_plan_raises_pipeline_error_for_an_unknown_step(tmp_path: Path) -> None:
+    """An unknown name in plan's only raises PipelineError listing the valid step names."""
     fixture = build_fixture(tmp_path)
 
     with pytest.raises(PipelineError) as info:
-        preview(_pipeline(fixture), only=["mid.parqet"])
+        plan(_pipeline(fixture), only=["mid.parqet"])
 
     message = str(info.value)
     assert "mid.parqet" in message
     assert all(step in message for step in fixture.steps), message
 
 
-def test_an_operator_previews_runs_up_to_a_step_continues_and_forces_a_step(
+def test_an_operator_plans_runs_up_to_a_step_continues_and_forces_a_step(
     tmp_path: Path,
 ) -> None:
-    """End to end: preview, run(only=) up to a step, run() to continue, then force a step, each with the expected outcomes."""
+    """End to end: plan, run(only=) up to a step, run() to continue, then force a step, each with the expected outcomes."""
     fixture = build_fixture(tmp_path)
     pipeline = _pipeline(fixture, _report_step(fixture), stable=True)
     steps = ("mid.parquet", "final.parquet", "report.parquet")
     planned = dict.fromkeys(steps, TaskOutcome.WOULD_BE_EXECUTED)
 
-    assert _outcomes(preview(pipeline)) == planned
+    assert _outcomes(plan(pipeline)) == planned
 
     assert run(pipeline, only="final.parquet") == {
         "mid.parquet": TaskOutcome.SUCCESS,
         "final.parquet": TaskOutcome.SUCCESS,
         "report.parquet": TaskOutcome.SKIP,
     }
-    assert _outcomes(preview(pipeline)) == {
+    assert _outcomes(plan(pipeline)) == {
         "mid.parquet": TaskOutcome.SKIP_UNCHANGED,
         "final.parquet": TaskOutcome.SKIP_UNCHANGED,
         "report.parquet": TaskOutcome.WOULD_BE_EXECUTED,
@@ -778,12 +778,12 @@ def test_an_interrupt_raised_in_a_step_propagates_as_itself(tmp_path: Path) -> N
 
 
 def test_pipeline_error_carries_pytasks_exit_code_when_pytask_stops(tmp_path: Path) -> None:
-    """With a malformed pytask.toml under the root, run and preview raise PipelineError whose exit_code is ExitCode.CONFIGURATION_FAILED."""
+    """With a malformed pytask.toml under the root, run and plan raise PipelineError whose exit_code is ExitCode.CONFIGURATION_FAILED."""
     fixture = build_fixture(tmp_path)
     fixture.state.mkdir()
     (fixture.state / "pytask.toml").write_text("[[[ not toml\n")
 
-    errors = _errors_from_run_and_preview(_pipeline(fixture))
+    errors = _errors_from_run_and_plan(_pipeline(fixture))
 
     for verb, error in errors.items():
         assert not isinstance(error, StepFailed), verb
@@ -791,7 +791,7 @@ def test_pipeline_error_carries_pytasks_exit_code_when_pytask_stops(tmp_path: Pa
 
 
 def test_pipeline_error_exit_code_names_a_planning_failure(tmp_path: Path) -> None:
-    """When two hand-built tasks claim one output, _run and _preview raise PipelineError whose exit_code is ExitCode.DAG_FAILED."""
+    """When two hand-built tasks claim one output, _run and _plan raise PipelineError whose exit_code is ExitCode.DAG_FAILED."""
     errors = _errors_from_snapshot(_double_claimed(tmp_path))
 
     for verb, error in errors.items():
@@ -805,9 +805,9 @@ def test_pipeline_error_exit_code_is_none_before_pytask_runs(tmp_path: Path) -> 
     calls: dict[str, Callable[[], object]] = {
         "run, unknown step": lambda: run(pipeline, only="mid.parqet"),
         "run, unknown forced step": lambda: run(pipeline, force="mid.parqet"),
-        "preview, unknown step": lambda: preview(pipeline, only="mid.parqet"),
+        "plan, unknown step": lambda: plan(pipeline, only="mid.parqet"),
         "run, shared name": lambda: _run(_duplicate_names(tmp_path)),
-        "preview, shared name": lambda: _preview(_duplicate_names(tmp_path)),
+        "plan, shared name": lambda: _plan(_duplicate_names(tmp_path)),
     }
 
     for case, call in calls.items():
@@ -1141,15 +1141,15 @@ def test_two_steps_with_one_name_make_run_raise_a_pipeline_error_naming_it(
     assert not (tmp_path / "state").exists()
 
 
-def test_two_steps_with_one_name_make_preview_raise_the_same_pipeline_error(
+def test_two_steps_with_one_name_make_plan_raise_the_same_pipeline_error(
     tmp_path: Path,
 ) -> None:
-    """_preview() on a snapshot with two steps named 'dup' raises the same PipelineError message as _run()."""
+    """_plan() on a snapshot with two steps named 'dup' raises the same PipelineError message as _run()."""
     errors = _errors_from_snapshot(_named(tmp_path, "dup", "dup"))
 
-    assert str(errors["preview"]) == str(errors["run"]) == _shared("dup")
-    assert errors["preview"].exit_code is None
-    assert isinstance(errors["preview"].__cause__, ValueError)
+    assert str(errors["plan"]) == str(errors["run"]) == _shared("dup")
+    assert errors["plan"].exit_code is None
+    assert isinstance(errors["plan"].__cause__, ValueError)
 
 
 def test_three_steps_with_one_name_are_counted_with_a_digit(tmp_path: Path) -> None:
@@ -1438,10 +1438,10 @@ def test_step_failed_keeps_a_prefix_that_names_another_step(tmp_path: Path) -> N
     assert f"Step 'y': {_REFUSAL}" in message, message
 
 
-def test_preview_after_a_root_input_is_deleted_names_the_step_and_the_path(
+def test_plan_after_a_root_input_is_deleted_names_the_step_and_the_path(
     tmp_path: Path,
 ) -> None:
-    """preview() of a pipeline whose root input file was deleted after the reading step was added raises PipelineError whose message names the reading step and the missing file's path."""
+    """plan() of a pipeline whose root input file was deleted after the reading step was added raises PipelineError whose message names the reading step and the missing file's path."""
     raw = tmp_path / "raw.parquet"
     _constant().to_parquet(raw)
     p = Pipeline(
@@ -1453,7 +1453,7 @@ def test_preview_after_a_root_input_is_deleted_names_the_step_and_the_path(
     raw.unlink()
 
     with pytest.raises(PipelineError) as info:
-        preview(p)
+        plan(p)
 
     message = str(info.value)
     assert "Step 'reader'" in message, message
@@ -1475,7 +1475,7 @@ _TEN_STEPS_SCRIPT = """
 import json
 import sys
 
-from vivarium.dagger.frontend import Pipeline, StepFailed, preview, run
+from vivarium.dagger.frontend import Pipeline, StepFailed, plan, run
 
 verb, output_root, eight, failing = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 p = Pipeline(output_root, "run1")
@@ -1489,8 +1489,8 @@ for source in ("mike", "zeta"):
         outputs={"out": f"after_{source}.txt"},
         name=f"after_{source}",
     )
-if verb == "preview":
-    result = [step.name for step in preview(p)]
+if verb == "plan":
+    result = [step.name for step in plan(p)]
 else:
     try:
         run(p)
@@ -1507,7 +1507,7 @@ print(json.dumps(result))
 """
 """Build the ten-step pipeline of :func:`_ten_steps` under the output root given, with the
 steps named as failing running 'exit 1', and print as the last line, as JSON, the step
-names of ``preview`` or what the ``StepFailed`` that ``run`` raises reports."""
+names of ``plan`` or what the ``StepFailed`` that ``run`` raises reports."""
 
 
 def _ten_steps(tmp_path: Path) -> Pipeline:
@@ -1577,12 +1577,12 @@ def test_run_refuses_a_step_added_before_the_step_it_depends_on(tmp_path: Path) 
     assert not p.state.exists()
 
 
-def test_preview_refuses_a_step_added_before_the_step_it_depends_on(tmp_path: Path) -> None:
-    """For a Pipeline to which add_task added the command task 'consumer' (reads tmp_path/a.txt) and then 'producer' (writes tmp_path/a.txt), preview(p) raises PipelineError whose message is exactly "Step 'consumer' depends on step 'producer', which comes after it; add step 'producer' before step 'consumer'." Its exit_code is None, its __cause__ is a ValueError, and p.state was not created."""
+def test_plan_refuses_a_step_added_before_the_step_it_depends_on(tmp_path: Path) -> None:
+    """For a Pipeline to which add_task added the command task 'consumer' (reads tmp_path/a.txt) and then 'producer' (writes tmp_path/a.txt), plan(p) raises PipelineError whose message is exactly "Step 'consumer' depends on step 'producer', which comes after it; add step 'producer' before step 'consumer'." Its exit_code is None, its __cause__ is a ValueError, and p.state was not created."""
     p = _consumer_then_producer(tmp_path)
 
     with pytest.raises(PipelineError) as info:
-        preview(p)
+        plan(p)
 
     error = info.value
     assert str(error) == _OUT_OF_ORDER
@@ -1594,14 +1594,14 @@ def test_preview_refuses_a_step_added_before_the_step_it_depends_on(tmp_path: Pa
 def test_a_notebook_step_whose_notebook_a_later_step_writes_is_refused(
     tmp_path: Path,
 ) -> None:
-    """For a Pipeline whose notebook step 'report', declared with env=sys.prefix, an env that resolves, reads the source notebook at <output root>/<run name>/nb.ipynb, written before the step is added, and whose later command step 'make_nb' has the output key 'nb.ipynb', adding both steps raises nothing, and run(p) and preview(p) each raise PipelineError whose message names 'report' and then 'make_nb'; the notebook file is unchanged and no executed notebook is written."""
+    """For a Pipeline whose notebook step 'report', declared with env=sys.prefix, an env that resolves, reads the source notebook at <output root>/<run name>/nb.ipynb, written before the step is added, and whose later command step 'make_nb' has the output key 'nb.ipynb', adding both steps raises nothing, and run(p) and plan(p) each raise PipelineError whose message names 'report' and then 'make_nb'; the notebook file is unchanged and no executed notebook is written."""
     p = Pipeline(tmp_path / "out", "run1", state=tmp_path / "state")
     source = write_source_notebook(_product(p, "nb.ipynb"))
     before = source.read_bytes()
     p.add_notebook_step(source, executed="executed.ipynb", env=sys.prefix, name="report")
     p.add_command_step("touch {out}", outputs={"out": "nb.ipynb"}, name="make_nb")
 
-    for verb in (preview, run):
+    for verb in (plan, run):
         with pytest.raises(PipelineError, match="'report'.*'make_nb'"):
             verb(p)
 
@@ -1610,7 +1610,7 @@ def test_a_notebook_step_whose_notebook_a_later_step_writes_is_refused(
 
 
 def test_a_step_that_reads_a_root_input_can_be_added_first(tmp_path: Path) -> None:
-    """For Pipeline(..., root_inputs={'raw.csv': <an existing file>}) with the step 'reader', which reads 'raw.csv', added first and the independent step 'other' added second, preview(p) raises nothing and returns the two steps in that order."""
+    """For Pipeline(..., root_inputs={'raw.csv': <an existing file>}) with the step 'reader', which reads 'raw.csv', added first and the independent step 'other' added second, plan(p) raises nothing and returns the two steps in that order."""
     raw = tmp_path / "raw.csv"
     raw.write_text("n\n1\n")
     p = Pipeline(tmp_path / "out", "run1", root_inputs={"raw.csv": raw})
@@ -1622,13 +1622,13 @@ def test_a_step_that_reads_a_root_input_can_be_added_first(tmp_path: Path) -> No
     )
     p.add_command_step("touch {out}", outputs={"out": "other.txt"}, name="other")
 
-    assert [step.name for step in preview(p)] == ["reader", "other"]
+    assert [step.name for step in plan(p)] == ["reader", "other"]
 
 
-def test_preview_lists_steps_in_step_order_under_any_hash_seed(tmp_path: Path) -> None:
-    """A script, run with sys.executable once each under PYTHONHASHSEED=0, 1 and 2, builds a Pipeline with the independent command steps zeta, alpha, mike, bravo, yankee, charlie, xray, delta, then after_mike (reads mike's output) and after_zeta (reads zeta's output), and prints [step.name for step in preview(p)]; every run prints those ten names in that order."""
+def test_plan_lists_steps_in_step_order_under_any_hash_seed(tmp_path: Path) -> None:
+    """A script, run with sys.executable once each under PYTHONHASHSEED=0, 1 and 2, builds a Pipeline with the independent command steps zeta, alpha, mike, bravo, yankee, charlie, xray, delta, then after_mike (reads mike's output) and after_zeta (reads zeta's output), and prints [step.name for step in plan(p)]; every run prints those ten names in that order."""
     for seed in (0, 1, 2):
-        assert _ten_steps_with_hash_seed(tmp_path, seed, "preview") == list(TEN), seed
+        assert _ten_steps_with_hash_seed(tmp_path, seed, "plan") == list(TEN), seed
 
 
 def test_run_reports_outcomes_failures_and_the_cause_in_step_order_under_any_hash_seed(
@@ -1653,14 +1653,14 @@ def test_run_returns_outcomes_in_step_order(tmp_path: Path) -> None:
     assert list(result) == list(TEN)
 
 
-def test_preview_with_only_keeps_step_order_with_the_skipped_steps_in_place(
+def test_plan_with_only_keeps_step_order_with_the_skipped_steps_in_place(
     tmp_path: Path,
 ) -> None:
-    """preview(p, only='after_zeta') of a Pipeline with the independent command steps zeta, alpha, mike, bravo, yankee, charlie, xray, delta, then after_mike (reads mike's output) and after_zeta (reads zeta's output), returns the ten names in that order; zeta and after_zeta are WOULD_BE_EXECUTED and every other step is SKIP, in its place."""
-    plan = preview(_ten_steps(tmp_path), only="after_zeta")
+    """plan(p, only='after_zeta') of a Pipeline with the independent command steps zeta, alpha, mike, bravo, yankee, charlie, xray, delta, then after_mike (reads mike's output) and after_zeta (reads zeta's output), returns the ten names in that order; zeta and after_zeta are WOULD_BE_EXECUTED and every other step is SKIP, in its place."""
+    planned = plan(_ten_steps(tmp_path), only="after_zeta")
 
     would_run, skip = TaskOutcome.WOULD_BE_EXECUTED, TaskOutcome.SKIP
-    assert [(step.name, step.outcome) for step in plan] == [
+    assert [(step.name, step.outcome) for step in planned] == [
         (name, would_run if name in ("zeta", "after_zeta") else skip) for name in TEN
     ]
 

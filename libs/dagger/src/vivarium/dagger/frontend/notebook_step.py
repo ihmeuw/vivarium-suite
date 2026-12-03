@@ -125,7 +125,7 @@ def notebook_step(
     env
         The environment the notebook runs in: a conda env or venv name, or a path to its
         prefix. It must have ``papermill`` and ``ipykernel`` installed. Resolved when the
-        pipeline is built or previewed, not here. ``None`` is the pipeline's own
+        pipeline is built or planned, not here. ``None`` is the pipeline's own
         environment, ``sys.prefix``.
     inputs
         Maps notebook parameter names to the file keys the registry resolves to the

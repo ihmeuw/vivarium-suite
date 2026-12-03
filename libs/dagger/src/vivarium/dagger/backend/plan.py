@@ -3,8 +3,8 @@
 pytask decides which steps are out of date, so this module is thin: it runs a dry-run and
 reads one ``(name, outcome, reasons)`` entry per step off the session, in the order
 of the tasks it was given, so that a caller does not parse pytask's printed table.
-:func:`vivarium.dagger.frontend.execution.preview` relabels each reason's node in
-pipeline terms, and ``dagger preview`` prints that plan.
+:func:`vivarium.dagger.frontend.execution.plan` relabels each reason's node in
+pipeline terms, and ``dagger inspect plan`` prints that plan.
 """
 
 from collections.abc import Iterable
@@ -30,10 +30,10 @@ class Reason:
     """
 
     node: str
-    """The node pytask compared. The backend preview names it as pytask does, which is an
+    """The node pytask compared. The backend plan names it as pytask does, which is an
     absolute path for a file, the code identity's name (``'<step>::code'`` by default),
     ``'<step>::__command__'`` for a command, a step name, or ``''`` for ``forced``.
-    :func:`vivarium.dagger.frontend.execution.preview` replaces it with a label."""
+    :func:`vivarium.dagger.frontend.execution.plan` replaces it with a label."""
     kind: str
     """pytask's reason, one of ``changed``, ``missing``, ``not_in_db``, ``first_run``,
     ``forced``, or ``cascade``."""
@@ -52,8 +52,8 @@ class Reason:
 
 
 @dataclass
-class StepPreview:
-    """One step's entry in a run preview."""
+class StepPlan:
+    """One step's entry in a run plan."""
 
     name: str
     """The task name, which is the step name the frontend gave it."""
@@ -69,7 +69,7 @@ class StepPreview:
 
 
 class PlanFailed(RuntimeError):
-    """pytask could not build the plan for a preview.
+    """pytask could not build the plan.
 
     Parameters
     ----------
@@ -91,18 +91,18 @@ class PlanFailed(RuntimeError):
         return reduce_exception(self)
 
 
-def preview(tasks: Iterable[Task], root: Path, **kwargs: Any) -> list[StepPreview]:
+def plan(tasks: Iterable[Task], root: Path, **kwargs: Any) -> list[StepPlan]:
     """Return a structured plan for ``tasks`` without running anything.
 
     Runs pytask with execution off (``dry_run=True, explain=True``) and reads one
     entry per step off the session's execution reports, in the order of ``tasks``. A
-    preview reads ``pytask.lock`` and the ``.pytask`` store and writes nothing under the
+    plan reads ``pytask.lock`` and the ``.pytask`` store and writes nothing under the
     ``root`` of a pipeline that has run: no declared output, not ``pytask.lock`` and not
     pytask's file-hash cache, so it is safe next to a build of the same root. dagger's
     pytask plugin, :mod:`vivarium.dagger.bridge.plugin`, keeps that cache from being saved;
     pytask loads the plugin through dagger's entry point, so every environment where
     dagger is installed has it, except an editable install made before the plugin existed.
-    On a ``root`` that was never built, a preview creates ``root``, its ``pytask.toml``
+    On a ``root`` that was never built, a plan creates ``root``, its ``pytask.toml``
     and pytask's ``.pytask`` folder, as
     :func:`~vivarium.dagger.backend.build.build` does, but still writes no output, no
     ``pytask.lock`` and no file-hash cache.
@@ -121,14 +121,14 @@ def preview(tasks: Iterable[Task], root: Path, **kwargs: Any) -> list[StepPrevie
 
     Returns
     -------
-        One :class:`StepPreview` per step, in the order of ``tasks``.
+        One :class:`StepPlan` per step, in the order of ``tasks``.
 
     Raises
     ------
     PlanFailed
         If the build does not complete (for example a collection or DAG failure), since
         the session's reports are then empty or partial and would misreport as an
-        all-skip plan. The message starts ``Preview could not build the plan:`` and
+        all-skip plan. The message starts ``Could not build the plan:`` and
         carries pytask's reason, including any step that failed, as
         :func:`~vivarium.dagger.backend.build.failure_message` gives it, and
         ``exit_code`` is pytask's exit code. It is a ``RuntimeError``.
@@ -140,15 +140,15 @@ def preview(tasks: Iterable[Task], root: Path, **kwargs: Any) -> list[StepPrevie
     session = build(tasks, root, dry_run=True, explain=True, **kwargs)
     if session.exit_code != pytask.ExitCode.OK:
         raise PlanFailed(
-            f"Preview could not build the plan: {failure_message(session)}",
+            f"Could not build the plan: {failure_message(session)}",
             exit_code=session.exit_code,
         )
-    return [_step_preview(report) for report in reports_in_task_order(session)]
+    return [_step_plan(report) for report in reports_in_task_order(session)]
 
 
-def _step_preview(report: pytask.ExecutionReport) -> StepPreview:
-    """Read a single step's preview off its execution report."""
-    return StepPreview(
+def _step_plan(report: pytask.ExecutionReport) -> StepPlan:
+    """Read a single step's plan off its execution report."""
+    return StepPlan(
         name=report.task.name,
         outcome=report.outcome,
         reasons=_reasons(report.task.attributes.get("explanation")),

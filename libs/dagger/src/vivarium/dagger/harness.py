@@ -3,7 +3,7 @@
 The harness supplies a small ``python_step`` pipeline, a one-change perturbation
 context manager, and plan/run helpers that the per-feature scenarios
 assert against. It is importable and runs without the cluster extra -- it drives
-the backend ``build``/``preview`` directly.
+the backend ``build``/``plan`` directly.
 
 Every step defaults to an always-out-of-date code identity, so it re-runs on every build.
 :func:`stable_code_id` gives a step a fixed code identity instead, so scenarios can
@@ -33,7 +33,7 @@ import pandas as pd
 from pytask import PNode, TaskOutcome
 
 from vivarium.dagger.backend.build import build, outcomes
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry
 from vivarium.dagger.bridge import _jobmon_adapter
@@ -119,7 +119,7 @@ class Fixture:
     """A built stub pipeline plus the handles scenarios perturb and inspect."""
 
     tasks: list[Task]
-    """The compiled pipeline, ready for ``build`` or ``preview``."""
+    """The compiled pipeline, ready for ``build`` or ``plan``."""
     registry: FileRegistry
     """The registry the steps were wired through."""
     state: Path
@@ -205,9 +205,9 @@ class Perturbed:
 
 
 def would_run(fixture: Fixture) -> set[str]:
-    """Return the step names a dry-run preview of ``fixture`` reports as would-run."""
-    plan = preview(fixture.tasks, fixture.state)
-    return {step.name for step in plan if step.would_run}
+    """Return the step names a dry-run plan of ``fixture`` reports as would-run."""
+    planned = plan(fixture.tasks, fixture.state)
+    return {step.name for step in planned if step.would_run}
 
 
 def run(fixture: Fixture) -> dict[str, TaskOutcome]:

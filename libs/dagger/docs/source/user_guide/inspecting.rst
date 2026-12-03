@@ -4,20 +4,21 @@
 Inspecting a pipeline
 =====================
 
-``dagger preview``, ``dagger show`` and ``dagger graph`` describe a pipeline definition
+``dagger inspect plan``, ``dagger inspect steps`` and ``dagger inspect graph`` describe
+a pipeline definition
 without running a step. The examples on this page use the definition in
 :ref:`pipeline_definitions`.
 
-.. _previewing_a_run:
+.. _planning_a_run:
 
-Previewing a run
-----------------
+Planning a run
+--------------
 
 .. code-block:: console
 
-   $ dagger preview -c pipeline.py
+   $ dagger inspect plan -c pipeline.py
 
-``dagger preview`` runs nothing and writes nothing under the state root of a pipeline
+``dagger inspect plan`` runs nothing and writes nothing under the state root of a pipeline
 that has run, so it is safe while ``dagger run`` works on the same pipeline. On a
 pipeline that never ran, it creates the state root, its ``pytask.toml``, pytask's
 ``.pytask`` folder with pytask's database, and the run's empty output folder, and it
@@ -35,10 +36,11 @@ output starts like this::
     run  population: code of 'population' has no recorded state; step 'population' has no recorded state; file 'population.parquet' is missing
     run  adults: step 'population' would run first
 
-``dagger preview`` also takes ``--until``, and plans only the steps that ``dagger run``
+``dagger inspect plan`` also takes ``--until``, and plans only the steps that ``dagger run``
 would run with the same option.
 
-pytask's own output is not shown while ``dagger preview`` plans. If pytask stops the plan
+pytask's own output is not shown while ``dagger inspect plan`` plans. If pytask stops
+the plan
 for a reason other than the errors listed under :ref:`definition_errors`,
 for example because a step's input file is missing, ``dagger`` writes pytask's output to
 standard error, followed by a line naming pytask's exit code, and exits with status 1.
@@ -50,12 +52,13 @@ Showing what a definition compiled to
 
 .. code-block:: console
 
-   $ dagger show -c pipeline.py
+   $ dagger inspect steps -c pipeline.py
 
-``dagger show`` prints what each step reads, writes and runs, without running anything
-or writing anything. Like ``dagger preview``, it exits with status 2 if the pipeline's
+``dagger inspect steps`` prints what each step reads, writes and runs, without running
+anything
+or writing anything. Like ``dagger inspect plan``, it exits with status 2 if the pipeline's
 root cannot be written, if a step is added before a step it depends on, or if steps
-depend on each other in a cycle, with the message a preview gives. Each step is a block
+depend on each other in a cycle, with the message a plan gives. Each step is a block
 of labeled lines, in the order the definition adds the steps: the step's name and kind,
 and its env if it has one; one ``input`` or ``output`` line per file; and a ``runs``
 line with the step's whole shell command, or, for a python step, a ``calls`` line with
@@ -67,11 +70,11 @@ other file, such as a notebook's source or an output of a task added with
 step gives it, and a node that is not a file by its name. Each further line of a command
 is on its own line below, indented to the same column; a command step's command starts
 with the line that ``dagger`` adds to create the directories of its outputs.
-``dagger show -c pipeline.py STEP...`` prints only the named steps.
+``dagger inspect steps -c pipeline.py STEP...`` prints only the named steps.
 
 This is the output for the command example's own ``pipeline.py``, the definition shown
 in :ref:`command_steps`, not the example in :ref:`pipeline_definitions`. Run from that example's
-directory, ``dagger show -c pipeline.py adults`` prints::
+directory, ``dagger inspect steps -c pipeline.py adults`` prints::
 
    Step 'adults' (command step, env /home/user/miniconda3/envs/model)
      input  script: 'select_adults.py' at /home/user/model/select_adults.py
@@ -88,11 +91,12 @@ Drawing a pipeline's graph
 
 .. code-block:: console
 
-   $ dagger graph -c pipeline.py graph.mmd
+   $ dagger inspect graph -c pipeline.py graph.mmd
 
-``dagger graph`` draws the definition's steps and the files between them to the file it
+``dagger inspect graph`` draws the definition's steps and the files between them to the
+file it
 is given, without running anything. The file is the only thing it writes, and, as for
-``dagger show``, it exits with status 2, and writes nothing, if the pipeline's root
+``dagger inspect steps``, it exits with status 2, and writes nothing, if the pipeline's root
 cannot be written, if a step is added before a step it depends on, or if steps depend on
 each other in a cycle. The graph has a node for each step, labeled with its name and
 kind, and a node for each root input that a step reads and for each output that no step

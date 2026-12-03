@@ -155,7 +155,7 @@ def simulation_step(
     env
         The environment psimulate runs in: a conda env or venv name, or a path to its
         prefix. It must have ``vivarium-psimulate`` installed with its ``cluster`` extra.
-        Resolved when the pipeline is built or previewed, not here. ``None`` is the
+        Resolved when the pipeline is built or planned, not here. ``None`` is the
         pipeline's own environment, ``sys.prefix``.
     options
         The options of ``psimulate run``, keyed by long option name with ``_`` for

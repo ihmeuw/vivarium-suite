@@ -2,7 +2,7 @@
 
 pytask loads this module in every run through the ``vivarium_dagger_bridge`` entry
 point, so it imports only pytask and the standard library. In a dry run, such as a
-preview, it keeps pytask from saving its file-hash cache, ``.pytask/file_hashes.json``,
+plan, it keeps pytask from saving its file-hash cache, ``.pytask/file_hashes.json``,
 so the dry run writes nothing under the root of a build that has run. Otherwise it
 does nothing unless a build sets ``jobmon=True``. Such a build runs its out-of-date steps
 through :mod:`~vivarium.dagger.bridge.execute` as one Jobmon workflow, unless it is a
@@ -65,7 +65,7 @@ does not wait, and it leaves that run's ``pytask.lock`` and its journal as they 
 ``run.lock`` is created writable by its group, so a build by another account in that group
 is refused in the same way. A refused build leaves the
 :class:`~vivarium.dagger.backend.lock.RunLocked` in its configuration under
-:data:`~vivarium.dagger.backend.lock.RUN_REFUSED_KEY`. A build without Jobmon, a preview,
+:data:`~vivarium.dagger.backend.lock.RUN_REFUSED_KEY`. A build without Jobmon, a plan,
 and a build in one of the :data:`LOCAL_ONLY_MODES` take no lock, so they can run beside a
 bridge build on the same root, and their writes to ``pytask.lock`` can then interleave
 with its writes.

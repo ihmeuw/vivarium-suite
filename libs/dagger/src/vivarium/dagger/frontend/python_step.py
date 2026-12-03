@@ -403,7 +403,7 @@ def python_step(
         name's suffix), whose outputs are the registry's node for ``outputs`` under
         ``"__output__"``, or for each mapped key under its name, and whose inputs are the
         resolved nodes, ready to collect into a list and hand to ``build`` or
-        ``preview``.
+        ``plan``.
 
     Raises
     ------

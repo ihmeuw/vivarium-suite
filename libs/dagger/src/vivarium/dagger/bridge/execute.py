@@ -284,7 +284,7 @@ def pytask_execute_build(session: Session) -> bool:
     the controller, each such step is reported as FAIL with the reason as a plain
     message. No recipe, run directory or output is then written and nothing is
     submitted, although planning, like
-    :func:`~vivarium.dagger.backend.preview.preview`, can already have created output
+    :func:`~vivarium.dagger.backend.plan.plan`, can already have created output
     directories.
 
     Otherwise it checks the Jobmon environment and works out how long Jobmon may run the

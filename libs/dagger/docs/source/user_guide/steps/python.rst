@@ -37,7 +37,7 @@ Parquet file, and ``summary`` reads only the Parquet file:
 
 Every key in the mapping is an output of the step. A later step reads one of them by
 naming its key in ``inputs``, as ``summary`` does with ``adults.parquet``. Each output
-is a separate file, so a ``dagger preview`` reason about one output names it by its
+is a separate file, so a ``dagger inspect plan`` reason about one output names it by its
 key, such as ``file 'children.csv' is missing``. In this example the line for ``split``
 shows only ``step 'population' would run first``, because in the alpha ``population``
 runs on every build.

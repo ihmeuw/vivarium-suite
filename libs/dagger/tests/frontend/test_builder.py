@@ -20,10 +20,10 @@ from tests.frontend.simulations import write_branches, write_spec
 from vivarium.dagger.backend.nodes import file_node, run_directory_node
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
-from vivarium.dagger.frontend import PipelineError, preview, run
+from vivarium.dagger.frontend import PipelineError, plan, run
 from vivarium.dagger.frontend.builder import STATE_DIR, Pipeline, _PipelineSnapshot, freeze
 from vivarium.dagger.frontend.command_step import command_step
-from vivarium.dagger.frontend.execution import _preview, _run
+from vivarium.dagger.frontend.execution import _plan, _run
 from vivarium.dagger.frontend.notebook_step import notebook_step
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.frontend.simulation_step import simulation_step
@@ -1099,8 +1099,8 @@ def test_a_step_added_while_run_is_building_is_not_in_that_run(tmp_path: Path) -
     assert added.is_file()
 
 
-def test_preview_of_a_pipeline_plans_the_steps_added_so_far(tmp_path: Path) -> None:
-    """preview(p) returns one StepPreview per step added to p so far, in order, each would-run before the first run, with reasons naming file keys as _preview() does for a snapshot with the same registry."""
+def test_plan_of_a_pipeline_plans_the_steps_added_so_far(tmp_path: Path) -> None:
+    """plan(p) returns one StepPlan per step added to p so far, in order, each would-run before the first run, with reasons naming file keys as _plan() does for a snapshot with the same registry."""
     root_inputs = _root_inputs(tmp_path)
     steps: list[tuple[Callable[..., pd.DataFrame], dict[str, Any]]] = [
         (_read_raw, {"inputs": {"raw": _RAW}, "outputs": "a.parquet", "name": "a"}),
@@ -1118,40 +1118,40 @@ def test_preview_of_a_pipeline_plans_the_steps_added_so_far(tmp_path: Path) -> N
     ]
     by_hand = _PipelineSnapshot(tasks, tmp_path / "by_hand", registry)
 
-    plan = preview(p)
+    planned = plan(p)
 
-    assert [step.name for step in plan] == ["a", "b"]
-    assert all(step.would_run for step in plan), plan
-    assert plan == _preview(by_hand)
-    nodes = {reason.node for reason in plan[0].reasons}
-    assert {"file 'raw.csv'", "file 'a.parquet'"} <= nodes, plan[0].reasons
+    assert [step.name for step in planned] == ["a", "b"]
+    assert all(step.would_run for step in planned), planned
+    assert planned == _plan(by_hand)
+    nodes = {reason.node for reason in planned[0].reasons}
+    assert {"file 'raw.csv'", "file 'a.parquet'"} <= nodes, planned[0].reasons
 
 
-def test_a_step_added_after_preview_is_in_the_next_preview_only(tmp_path: Path) -> None:
-    """A plan returned by preview(p) before a step is added does not change when the step is added, and the next preview(p) has a StepPreview for the added step."""
+def test_a_step_added_after_plan_is_in_the_next_plan_only(tmp_path: Path) -> None:
+    """A plan returned by plan(p) before a step is added does not change when the step is added, and the next plan(p) has a StepPlan for the added step."""
     p = Pipeline(tmp_path / "out", "run1")
     p.add_python_step(_constant, inputs={}, outputs="a.parquet", name="a")
-    plan = preview(p)
-    before = copy.deepcopy(plan)
+    planned = plan(p)
+    before = copy.deepcopy(planned)
 
     p.add_python_step(
         _increment, inputs={"source": "a.parquet"}, outputs="b.parquet", name="b"
     )
 
-    assert plan == before
-    assert [step.name for step in plan] == ["a"]
-    after = {step.name: step for step in preview(p)}
+    assert planned == before
+    assert [step.name for step in planned] == ["a"]
+    after = {step.name: step for step in plan(p)}
     assert list(after) == ["a", "b"]
     assert after["b"].would_run
 
 
-def test_run_and_preview_of_a_pipeline_match_run_and_preview_of_its_snapshot(
+def test_run_and_plan_of_a_pipeline_match_run_and_plan_of_its_snapshot(
     tmp_path: Path,
 ) -> None:
-    """preview(p) and _preview(freeze(p)) return the same plan, and after run(p) a _run(freeze(p)) with nothing changed reports the same step names, so the public verbs read the snapshot that freeze() makes."""
+    """plan(p) and _plan(freeze(p)) return the same plan, and after run(p) a _run(freeze(p)) with nothing changed reports the same step names, so the public verbs read the snapshot that freeze() makes."""
     p = _two_steps(tmp_path)
 
-    assert preview(p) == _preview(freeze(p))
+    assert plan(p) == _plan(freeze(p))
     ran = run(p)
     again = _run(freeze(p))
 
@@ -1159,14 +1159,14 @@ def test_run_and_preview_of_a_pipeline_match_run_and_preview_of_its_snapshot(
     assert list(again) == list(ran)
 
 
-@pytest.mark.parametrize("verb", ["run", "preview"])
-def test_run_and_preview_of_something_other_than_a_pipeline_raise_type_error_and_write_nothing(
+@pytest.mark.parametrize("verb", ["run", "plan"])
+def test_run_and_plan_of_something_other_than_a_pipeline_raise_type_error_and_write_nothing(
     tmp_path: Path, verb: str
 ) -> None:
-    """run() and preview() of a list of tasks raise TypeError, as freeze() does, before anything is built, and leave no pytask state under tmp_path."""
+    """run() and plan() of a list of tasks raise TypeError, as freeze() does, before anything is built, and leave no pytask state under tmp_path."""
     registry = FileRegistry(tmp_path / "out", "run1")
     tasks: Any = [python_step(_constant, inputs={}, outputs="a.parquet", registry=registry)]
-    verbs: dict[str, Callable[..., object]] = {"run": run, "preview": preview}
+    verbs: dict[str, Callable[..., object]] = {"run": run, "plan": plan}
     with pytest.raises(TypeError) as expected:
         freeze(tasks)
 
@@ -1662,13 +1662,13 @@ def test_a_hand_built_task_with_a_shell_command_runs_through_run(tmp_path: Path)
     assert target.read_text() == "hello\n"
 
 
-def test_preview_names_the_files_of_an_added_task_by_path(tmp_path: Path) -> None:
-    """preview(p) of a hand-built task added with add_task names its output by the file's path, not as "file '<key>'", and still names the step's command in step terms."""
+def test_plan_names_the_files_of_an_added_task_by_path(tmp_path: Path) -> None:
+    """plan(p) of a hand-built task added with add_task names its output by the file's path, not as "file '<key>'", and still names the step's command in step terms."""
     out = tmp_path / "out.txt"
     p = Pipeline(tmp_path / "out", "run1")
     p.add_task(_command_task("touch", out))
 
-    [step] = preview(p)
+    [step] = plan(p)
 
     nodes = {reason.node for reason in step.reasons}
     assert out.resolve().as_posix() in nodes, step.reasons

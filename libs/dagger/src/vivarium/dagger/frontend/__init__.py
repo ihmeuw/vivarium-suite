@@ -1,4 +1,4 @@
-"""The frontend: write steps, check their primary data, and run or preview them.
+"""The frontend: write steps, check their primary data, and run or plan them.
 
 A pipeline definition makes a :class:`~vivarium.dagger.frontend.builder.Pipeline`, adds
 its steps to it with the step methods, and returns it, so it needs no import from the
@@ -19,7 +19,7 @@ from vivarium.dagger.frontend.execution import (
     RunRefused,
     StepExited,
     StepFailed,
-    preview,
+    plan,
     run,
 )
 from vivarium.dagger.frontend.root_inputs import (
@@ -44,6 +44,6 @@ __all__ = [
     "location_inputs",
     "graph",
     "location_key",
-    "preview",
+    "plan",
     "run",
 ]

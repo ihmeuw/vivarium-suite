@@ -3,24 +3,24 @@
 Pipeline definitions
 ====================
 
-Run, preview, force, show or graph the steps of a Python pipeline definition for the
+Run, plan, force, show or graph the steps of a Python pipeline definition for the
 ``dagger`` command, which calls these functions when ``-c`` names a definition.
 
 Each function loads a definition with
 :func:`~vivarium.dagger.frontend.definition.load_pipeline`, freezes the pipeline it
 returns once into a snapshot of its steps, checks on that snapshot that no output has
 more than one producing step and that the pipeline's state directory can be used, and
-runs or previews that snapshot as the verbs of :mod:`~vivarium.dagger.frontend.execution`
+runs or plans that snapshot as the verbs of :mod:`~vivarium.dagger.frontend.execution`
 do, prints its steps, or writes their graph, so it uses exactly the steps it checked.
 A run or a force goes through the Jobmon bridge unless ``local`` is set; Jobmon is then
 checked before anything is written and imported only when the bridge runs the workflow,
-so a preview and a local run never import it. The user guide (:doc:`/user_guide/inspecting`,
+so a plan and a local run never import it. The user guide (:doc:`/user_guide/inspecting`,
 :doc:`/user_guide/running`) shows an example of each command and describes how each error
 is reported, and :doc:`/reference/commands` gives the exit status. The
-preview plan and the steps that ``dagger show`` prints go to standard output, as do
-pytask's progress table and failure reports.
+plan and the steps that ``dagger inspect steps`` prints go to standard output, as
+do pytask's progress table and failure reports.
 The command's own messages and tracebacks go to standard error, and so does pytask's
-output when pytask stops a preview's plan for a reason other than a definition error.
+output when pytask stops a plan for a reason other than a definition error.
 
 """
 
@@ -38,7 +38,7 @@ import pytask
 
 from vivarium.dagger.backend.build import CODE_ID_KEY, COMMAND_KEY
 from vivarium.dagger.backend.nodes import RunDirectoryNode
-from vivarium.dagger.backend.preview import StepPreview
+from vivarium.dagger.backend.plan import StepPlan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.bridge import _jobmon_adapter
 from vivarium.dagger.bridge.plugin import DEFAULT_CLUSTER
@@ -51,7 +51,7 @@ from vivarium.dagger.frontend.execution import (
     RunRefused,
     StepExited,
     StepFailed,
-    _preview,
+    _plan,
     _resolve,
     _run,
 )
@@ -80,7 +80,7 @@ _SKIP_REASONS = {
     pytask.TaskOutcome.SKIP_UNCHANGED: "unchanged",
     pytask.TaskOutcome.SKIP: "not selected",
 }
-"""How ``dagger preview`` words the outcomes of steps that would not run."""
+"""How ``dagger inspect plan`` words the outcomes of steps that would not run."""
 
 _SHOWN_NAMES: dict[str, str | None] = {
     "__notebook__": "notebook",
@@ -91,10 +91,10 @@ _SHOWN_NAMES: dict[str, str | None] = {
     "__output__": None,
     "__run__": None,
 }
-"""How ``dagger show`` names dagger's reserved inputs and outputs; ``None`` for no name."""
+"""How ``dagger inspect steps`` names dagger's reserved inputs and outputs; ``None`` for none."""
 
 _SHOW_LABEL_WIDTH = 6
-"""The width of the longest line label of ``dagger show``, ``output``."""
+"""The width of the longest line label of ``dagger inspect steps``, ``output``."""
 
 _EXIT_INTERRUPTED = 130
 """Exit status after an interrupt, as a shell reports a process stopped by SIGINT."""
@@ -158,27 +158,27 @@ def run_definition(
         _interrupted(resumable=True)
 
 
-def preview_definition(definition: str, until: tuple[str, ...]) -> None:
+def plan_definition(definition: str, until: tuple[str, ...]) -> None:
     """Print which steps of ``definition`` would run, and why, without running any."""
     try:
         pipeline = _load(definition)
         with _verb_errors(pipeline, until, "'--until'"):
-            plan = _quiet_preview(pipeline, until)
+            plan = _quiet_plan(pipeline, until)
         _print_plan(plan)
     except KeyboardInterrupt:
         _interrupted(resumable=False)
 
 
-def show_definition(definition: str, steps: tuple[str, ...]) -> None:
+def steps_definition(definition: str, steps: tuple[str, ...]) -> None:
     """Print each step of ``definition``, or only ``steps``, as a block of labeled lines.
 
-    The definition is loaded, frozen and checked as for :func:`preview_definition`, with
-    the same errors, and nothing runs or is written. So, as for a preview, a pipeline
-    root that cannot be written exits with status 2, although ``show`` writes nothing
-    there. The steps are then checked with
+    The definition is loaded, frozen and checked as for :func:`plan_definition`, with
+    the same errors, and nothing runs or is written. So, as for a plan, a pipeline
+    root that cannot be written exits with status 2, although ``inspect steps`` writes
+    nothing there. The steps are then checked with
     :func:`~vivarium.dagger.backend.build.check_task_order`, before anything is printed:
     a step pytask cannot take, or a step added before a step it depends on, exits with
-    status 2 and the message a preview gives for it, and steps that depend on each other
+    status 2 and the message a plan gives for it, and steps that depend on each other
     in a cycle exit with status 2 and pytask's description of the cycle. The steps are
     printed in the order the definition adds them, one block each, with a blank line
     between blocks::
@@ -205,7 +205,7 @@ def show_definition(definition: str, steps: tuple[str, ...]) -> None:
     Parameters
     ----------
     definition
-        The pipeline definition, as for :func:`preview_definition`.
+        The pipeline definition, as for :func:`plan_definition`.
     steps
         The names of the steps to print; all steps when empty. A name that is not a step
         of the definition exits with status 2 and names the valid steps, as for
@@ -233,7 +233,7 @@ def show_definition(definition: str, steps: tuple[str, ...]) -> None:
 def graph_definition(definition: str, output: Path) -> None:
     """Write the graph of ``definition``'s steps and the files between them to ``output``.
 
-    The definition is loaded, frozen and checked as for :func:`show_definition`, with the
+    The definition is loaded, frozen and checked as for :func:`steps_definition`, with the
     same errors, so a pipeline root that cannot be written exits with status 2, although
     nothing is written there, and a step pytask cannot take, or a step added before a
     step it depends on, or a cycle, exits with status 2 before anything is written. The
@@ -250,7 +250,7 @@ def graph_definition(definition: str, output: Path) -> None:
     Parameters
     ----------
     definition
-        The pipeline definition, as for :func:`preview_definition`.
+        The pipeline definition, as for :func:`plan_definition`.
     output
         The file to write; its extension picks the format.
     """
@@ -497,11 +497,11 @@ def _stop_code(error: PipelineError) -> pytask.ExitCode | None:
     return error.exit_code
 
 
-def _quiet_preview(pipeline: _PipelineSnapshot, until: tuple[str, ...]) -> list[StepPreview]:
+def _quiet_plan(pipeline: _PipelineSnapshot, until: tuple[str, ...]) -> list[StepPlan]:
     """Return ``pipeline``'s plan; if pytask stops it, write pytask's output to stderr."""
     try:
         with pytask.console.capture() as captured:
-            return _preview(pipeline, only=until or None)
+            return _plan(pipeline, only=until or None)
     except PipelineError as error:
         if _stop_code(error) is not None:
             click.echo(captured.get(), err=True, nl=False)
@@ -522,7 +522,7 @@ def _interrupted(resumable: bool, workflow_id: int | None = None) -> NoReturn:
     raise click.exceptions.Exit(_EXIT_INTERRUPTED)
 
 
-def _print_plan(plan: list[StepPreview]) -> None:
+def _print_plan(plan: list[StepPlan]) -> None:
     """Print one line per step of ``plan``, then how many of the steps would run."""
     for step in plan:
         click.echo(_plan_line(step))
@@ -531,8 +531,8 @@ def _print_plan(plan: list[StepPreview]) -> None:
     click.echo(f"{count} of {len(plan)} {noun} would run.")
 
 
-def _plan_line(step: StepPreview) -> str:
-    """Return the line ``dagger preview`` prints for ``step``."""
+def _plan_line(step: StepPlan) -> str:
+    """Return the line ``dagger inspect plan`` prints for ``step``."""
     if step.would_run:
         reasons = "; ".join(str(reason) for reason in step.reasons)
         return f"run  {step.name}: {reasons}" if reasons else f"run  {step.name}"
@@ -541,7 +541,7 @@ def _plan_line(step: StepPreview) -> str:
 
 
 def _step_block(pipeline: _PipelineSnapshot, task: Task) -> str:
-    """Return the block of lines ``dagger show`` prints for ``task``."""
+    """Return the block of lines ``dagger inspect steps`` prints for ``task``."""
     kind = pipeline.kinds.get(task.name, "task")
     header = "task added with add_task" if kind == "task" else f"{kind} step"
     if task.env:
@@ -570,7 +570,7 @@ def _show_line(label: str, text: str) -> str:
 
 
 def _file_label(pipeline: _PipelineSnapshot, node: pytask.PNode) -> str:
-    """Return how ``dagger show`` names ``node``: by key and path, by path, or by name."""
+    """Return how ``dagger inspect steps`` names ``node``: by key and path, by path, or by name."""
     path = _local_path(node)
     if path is None:
         return node.name

@@ -39,7 +39,7 @@ It runs like any other definition:
 
 .. code-block:: text
 
-   dagger preview -c pipeline.py
+   dagger inspect plan -c pipeline.py
    dagger run -c pipeline.py --local
 
 ``inputs``, ``outputs`` and ``parameters`` map the names of notebook parameters to
@@ -73,7 +73,7 @@ the directory of each output, and of the executed notebook, before the notebook 
 
 ``env`` names the environment that the notebook runs in, as a conda env
 or venv name or the path to its prefix, and it is checked when the pipeline is built or
-previewed. That environment must have ``papermill`` and ``ipykernel`` installed; the
+planned. That environment must have ``papermill`` and ``ipykernel`` installed; the
 environment that ``dagger`` runs in needs neither. The notebook always runs on the
 Python of ``env``: the step makes a temporary Jupyter kernel for it, and the kernel that
 the notebook's metadata names is not used. Without ``env``, the step uses the
