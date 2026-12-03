@@ -13,8 +13,9 @@ is an alpha that runs every step on every run; :ref:`what_the_alpha_does` says w
 means.
 
 ``-c/--config`` tells the two apart: a value ending in ``.yaml`` or ``.yml`` is a
-workflow YAML file, and anything else is a pipeline definition. ``dagger preview``,
-``dagger force``, ``dagger show`` and ``dagger graph`` take only pipeline definitions,
+workflow YAML file, and anything else is a pipeline definition. ``dagger inspect plan``,
+``dagger force``, ``dagger inspect steps`` and ``dagger inspect graph`` take only
+pipeline definitions,
 and ``dagger restart`` takes only the output directory of a YAML workflow. The options
 of ``dagger run`` that override a YAML file's settings are refused for a pipeline
 definition, except ``-P/--project``, ``-q/--queue`` and ``-m/--max-attempts``, which a
@@ -24,7 +25,7 @@ refused for a YAML file. Each refusal exits with status 2.
 By default, ``dagger run`` and ``dagger force`` run a pipeline definition's steps
 through Jobmon, as one Jobmon workflow, with each step on a compute node (see
 :ref:`running_through_jobmon`). With ``--local``, they run the steps in this process
-instead. ``dagger preview`` never runs anything and never uses Jobmon.
+instead. ``dagger inspect plan`` never runs anything and never uses Jobmon.
 :ref:`troubleshooting` covers problems that people meet in a run, most of them in a
 run through Jobmon.
 
@@ -45,13 +46,13 @@ Each command takes ``-c/--config``, except ``dagger restart``.
    * - ``dagger force -c DEFINITION STEP...``
      - Runs each named step, with every other step that is out of date. See
        :ref:`forcing_a_step`.
-   * - ``dagger preview -c DEFINITION``
+   * - ``dagger inspect plan -c DEFINITION``
      - Shows which steps a run would execute, and why. Runs nothing. See
        :ref:`previewing_a_run`.
-   * - ``dagger show -c DEFINITION [STEP]...``
+   * - ``dagger inspect steps -c DEFINITION [STEP]...``
      - Prints what each step, or each named step, reads, writes and runs. See
        :ref:`showing_a_definition`.
-   * - ``dagger graph -c DEFINITION FILE``
+   * - ``dagger inspect graph -c DEFINITION FILE``
      - Draws the steps and the files between them to ``FILE``. See
        :ref:`drawing_a_graph`.
    * - ``dagger run -c WORKFLOW.yaml``
@@ -74,7 +75,7 @@ Options for a pipeline definition
      - The definition: ``path/to/file.py`` or ``package.module``, optionally followed
        by ``:function``. See :ref:`pipeline_definitions`.
    * - ``--until STEP``
-     - ``run``, ``preview``
+     - ``run``, ``inspect plan``
      - Use only ``STEP`` and the steps it depends on. Repeat it to name more steps.
    * - ``--local``
      - ``run``, ``force``

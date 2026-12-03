@@ -13,10 +13,10 @@ build, and pytask counts every step as out of date. A task added with
 was built with, so it can be skipped. In detail:
 
 - ``--until`` is the only way to leave steps out of a run.
-- ``dagger preview`` shows the steps in the order the definition adds them, with
+- ``dagger inspect plan`` shows the steps in the order the definition adds them, with
   pytask's reasons, and every step as ``run``, except the steps that ``--until`` leaves
-  out, which it shows as ``skip <step>: not selected``. ``dagger show`` and
-  ``dagger graph`` show which file each step reads from which step.
+  out, which it shows as ``skip <step>: not selected``. ``dagger inspect steps`` and
+  ``dagger inspect graph`` show which file each step reads from which step.
 - ``dagger force`` runs the named steps, which would run anyway, so it runs the same
   steps as ``dagger run``.
 - After a step fails or a run is interrupted, the next run runs every step again,

@@ -109,7 +109,7 @@ step needs:
 
 .. code-block:: console
 
-    dagger preview -c pipeline.py
+    dagger inspect plan -c pipeline.py
     dagger run -c pipeline.py --local
     dagger run -c pipeline.py --local --until adults
 
@@ -118,8 +118,8 @@ A simulation step runs ``psimulate``, which works only on a compute node, so a
 ``--until adults`` run does not include it.
 
 ``dagger force -c pipeline.py --local population`` runs the named steps; in the alpha it
-runs the same steps as ``dagger run``. ``dagger show`` prints what each step reads,
-writes and runs, and ``dagger graph`` draws the steps and the files between them.
+runs the same steps as ``dagger run``. ``dagger inspect steps`` prints what each step reads,
+writes and runs, and ``dagger inspect graph`` draws the steps and the files between them.
 
 Without ``--local``, ``dagger run`` and ``dagger force`` run each step on a compute node
 as a task of one Jobmon workflow. This needs the ``cluster`` extra, and ``dagger`` must

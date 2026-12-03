@@ -39,7 +39,7 @@ It runs like any other definition:
 
 .. code-block:: text
 
-   dagger preview -c pipeline.py
+   dagger inspect plan -c pipeline.py
    dagger run -c pipeline.py --local
 
 ``inputs``, ``outputs`` and ``parameters`` map the names of notebook parameters to

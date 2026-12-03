@@ -172,7 +172,7 @@ class Pipeline:
         # Outputs of steps added with add_task, by resolved path: the registry does not
         # know their keys.
         self._task_outputs: dict[Path, str] = {}
-        # Which method added each step, by step name, for 'dagger show'.
+        # Which method added each step, by step name, for 'dagger inspect steps'.
         self._kinds: dict[str, str] = {}
 
     @property

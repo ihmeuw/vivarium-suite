@@ -4,7 +4,7 @@ pytask decides which steps are out of date, so this module is thin: it runs a dr
 reads one ``(name, outcome, reasons)`` entry per step off the session, in the order
 of the tasks it was given, so that a caller does not parse pytask's printed table.
 :func:`vivarium.dagger.frontend.execution.preview` relabels each reason's node in
-pipeline terms, and ``dagger preview`` prints that plan.
+pipeline terms, and ``dagger inspect plan`` prints that plan.
 """
 
 from collections.abc import Iterable

@@ -391,7 +391,8 @@ def check_task_order(tasks: Iterable[Task]) -> None:
 
     The tasks are converted as :func:`build` converts them, and pytask's graph of them is
     built in memory; nothing is written and pytask is not started. The commands that read
-    a definition without building it, ``dagger show`` and ``dagger graph``, call this so
+    a definition without building it, ``dagger inspect steps`` and
+    ``dagger inspect graph``, call this so
     that they refuse what a preview refuses.
 
     Parameters

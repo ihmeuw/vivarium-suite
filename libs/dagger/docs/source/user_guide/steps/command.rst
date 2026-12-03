@@ -28,7 +28,7 @@ It runs like any other definition:
 
 .. code-block:: text
 
-   dagger preview -c pipeline.py
+   dagger inspect plan -c pipeline.py
    dagger run -c pipeline.py --local
 
 ``inputs`` and ``outputs`` map names to file keys. Each ``{name}`` in the command is

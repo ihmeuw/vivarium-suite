@@ -54,7 +54,8 @@ The step's command runs psimulate and then a check that confirms that every simu
 finished and moves the run to the run directory. The command names the check's script
 as ``"$DAGGER_COLLECT_SIMULATION"``, an environment variable that ``dagger`` sets when
 it runs the step, and ends with a comment that holds a hash of the script, so that a
-change to the check changes the command. A command copied from ``dagger show`` therefore
+change to the check changes the command. A command copied from ``dagger inspect steps``
+therefore
 does not run by hand as it is. Without that variable, the shell runs psimulate and then
 stops at the check with a message that names ``DAGGER_COLLECT_SIMULATION``, and the run
 stays in ``<run directory>.psimulate``. Run the step with ``dagger`` instead, for

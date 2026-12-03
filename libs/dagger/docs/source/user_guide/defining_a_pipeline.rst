@@ -58,7 +58,8 @@ other's output directory, or a run's outputs would hold the state of every run.
 
 Write a definition with the step methods. The lower layer under them,
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`, adds a task that was compiled
-with a step function directly or built by hand, and ``dagger preview`` names each output
+with a step function directly or built by hand, and ``dagger inspect plan`` names each
+output
 of such a task, and each input whose file key the pipeline does not know, by path. Such a
 task is built from objects of the backend package, ``vivarium.dagger.backend``
 (:class:`~vivarium.dagger.backend.task.Task` and the node functions of

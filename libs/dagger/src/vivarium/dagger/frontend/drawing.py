@@ -1,7 +1,8 @@
 """Draw a pipeline's steps and the files between them as a static graph.
 
 :func:`graph` writes the graph of a :class:`~vivarium.dagger.frontend.builder.Pipeline`
-to a file, and ``dagger graph -c DEF FILE`` does the same for a definition. Neither runs
+to a file, and ``dagger inspect graph -c DEF FILE`` does the same for a definition.
+Neither runs
 a step or reads pytask's state, and the file asked for is the only thing written.
 
 The graph has these nodes:

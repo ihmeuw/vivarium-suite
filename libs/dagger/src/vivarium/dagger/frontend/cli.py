@@ -17,8 +17,8 @@ checked before anything is written and imported only when the bridge runs the wo
 so a preview and a local run never import it. The user guide (:doc:`/user_guide/inspecting`,
 :doc:`/user_guide/running`) shows an example of each command and describes how each error
 is reported, and :doc:`/reference/commands` gives the exit status. The
-preview plan and the steps that ``dagger show`` prints go to standard output, as do
-pytask's progress table and failure reports.
+preview plan and the steps that ``dagger inspect steps`` prints go to standard output, as
+do pytask's progress table and failure reports.
 The command's own messages and tracebacks go to standard error, and so does pytask's
 output when pytask stops a preview's plan for a reason other than a definition error.
 
@@ -80,7 +80,7 @@ _SKIP_REASONS = {
     pytask.TaskOutcome.SKIP_UNCHANGED: "unchanged",
     pytask.TaskOutcome.SKIP: "not selected",
 }
-"""How ``dagger preview`` words the outcomes of steps that would not run."""
+"""How ``dagger inspect plan`` words the outcomes of steps that would not run."""
 
 _SHOWN_NAMES: dict[str, str | None] = {
     "__notebook__": "notebook",
@@ -91,10 +91,10 @@ _SHOWN_NAMES: dict[str, str | None] = {
     "__output__": None,
     "__run__": None,
 }
-"""How ``dagger show`` names dagger's reserved inputs and outputs; ``None`` for no name."""
+"""How ``dagger inspect steps`` names dagger's reserved inputs and outputs; ``None`` for none."""
 
 _SHOW_LABEL_WIDTH = 6
-"""The width of the longest line label of ``dagger show``, ``output``."""
+"""The width of the longest line label of ``dagger inspect steps``, ``output``."""
 
 _EXIT_INTERRUPTED = 130
 """Exit status after an interrupt, as a shell reports a process stopped by SIGINT."""
@@ -174,8 +174,8 @@ def show_definition(definition: str, steps: tuple[str, ...]) -> None:
 
     The definition is loaded, frozen and checked as for :func:`preview_definition`, with
     the same errors, and nothing runs or is written. So, as for a preview, a pipeline
-    root that cannot be written exits with status 2, although ``show`` writes nothing
-    there. The steps are then checked with
+    root that cannot be written exits with status 2, although ``inspect steps`` writes
+    nothing there. The steps are then checked with
     :func:`~vivarium.dagger.backend.build.check_task_order`, before anything is printed:
     a step pytask cannot take, or a step added before a step it depends on, exits with
     status 2 and the message a preview gives for it, and steps that depend on each other
@@ -532,7 +532,7 @@ def _print_plan(plan: list[StepPreview]) -> None:
 
 
 def _plan_line(step: StepPreview) -> str:
-    """Return the line ``dagger preview`` prints for ``step``."""
+    """Return the line ``dagger inspect plan`` prints for ``step``."""
     if step.would_run:
         reasons = "; ".join(str(reason) for reason in step.reasons)
         return f"run  {step.name}: {reasons}" if reasons else f"run  {step.name}"
@@ -541,7 +541,7 @@ def _plan_line(step: StepPreview) -> str:
 
 
 def _step_block(pipeline: _PipelineSnapshot, task: Task) -> str:
-    """Return the block of lines ``dagger show`` prints for ``task``."""
+    """Return the block of lines ``dagger inspect steps`` prints for ``task``."""
     kind = pipeline.kinds.get(task.name, "task")
     header = "task added with add_task" if kind == "task" else f"{kind} step"
     if task.env:
@@ -570,7 +570,7 @@ def _show_line(label: str, text: str) -> str:
 
 
 def _file_label(pipeline: _PipelineSnapshot, node: pytask.PNode) -> str:
-    """Return how ``dagger show`` names ``node``: by key and path, by path, or by name."""
+    """Return how ``dagger inspect steps`` names ``node``: by key and path, by path, or by name."""
     path = _local_path(node)
     if path is None:
         return node.name

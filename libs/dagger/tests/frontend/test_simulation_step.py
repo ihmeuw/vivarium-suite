@@ -1560,8 +1560,8 @@ def test_dagger_run_of_a_copy_of_the_example_succeeds_with_the_stub_env(
 
 
 def test_dagger_preview_of_a_copy_of_the_example_lists_both_steps(example: _Example) -> None:
-    """'dagger preview -c <copy>/pipeline.py' exits 0 and lists 'sims/toy' and 'summary'."""
-    result = _dagger("preview", "-c", str(example.definition))
+    """'dagger inspect plan -c <copy>/pipeline.py' exits 0 and lists 'sims/toy' and 'summary'."""
+    result = _dagger("inspect", "plan", "-c", str(example.definition))
 
     assert result.exit_code == 0, _shown(result)
     listed = {

@@ -282,7 +282,7 @@ gives. The run then stops as described in
 `The run stopped when the allocation ended or the session closed`_: it exits with status
 130, and its workflow's jobs that already started keep running until you cancel them.
 
-A run with ``--local`` and ``dagger preview`` take no lock. Do not start a ``--local``
+A run with ``--local`` and ``dagger inspect plan`` take no lock. Do not start a ``--local``
 run of a pipeline while a run through Jobmon works on it, because both write the
 pipeline's state.
 
@@ -393,7 +393,7 @@ named steps needs. To see which steps a run would include before you start it:
 
 .. code-block:: console
 
-   $ dagger preview -c pipeline.py --until adults
+   $ dagger inspect plan -c pipeline.py --until adults
 
 Each step that ``--until`` leaves out shows as ``skip <step>: not selected``.
 

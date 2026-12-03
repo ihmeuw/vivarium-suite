@@ -158,7 +158,8 @@ Each of these exits with status 2 before any step runs:
   notebook a later step writes. A step method refuses an input file key that is neither
   a root input nor an output of an earlier step, when the step is added, as described
   above. ``dagger`` checks every other dependency when it builds the pipeline, and
-  ``dagger show`` and ``dagger graph`` check them without building it. The message names
+  ``dagger inspect steps`` and ``dagger inspect graph`` check them without building it.
+  The message names
   the step and then the later step it depends on, and says which to add first.
 - The pipeline cannot be built as defined, for example because a step declares an
   environment that does not exist or steps depend on each other in a cycle. ``dagger``
