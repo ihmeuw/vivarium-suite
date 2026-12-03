@@ -1,3 +1,15 @@
+**4.16.0 - 12/02/26**
+
+- Build standalone repos that commit a ``uv.lock`` from that lock. ``reusable_pipeline``
+  gets ``uv_lock`` and ``uv_git_credentials_id`` options, and ``get_vbu_version`` loads
+  the build-utils version the lock pins
+- In those repos, make ``make install`` refuse outside Jenkins and point to
+  ``make build-env``, and make ``make help`` list the uv build steps
+- Install uv without pip. Jenkins uses a new ``install_uv`` step, and ``make install``
+  needs ``uv`` on ``PATH``
+- Build and publish packages with ``uv build`` and ``uv publish`` instead of ``build``
+  and ``twine``
+
 **4.14.5 - 12/02/26**
 
 - Retire the nightly shared environment job. ``vivarium_gates_mncnh``,
