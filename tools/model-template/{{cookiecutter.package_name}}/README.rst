@@ -78,53 +78,60 @@ First, clone this repository::
   ...git will copy the repository from github and place it in your home directory...
   :~$ cd {{ cookiecutter.package_name }}
 
-You will need ``conda`` to install all of this repository's requirements.
-We recommend installing `Miniforge <https://github.com/conda-forge/miniforge>`_.
-The platform-specific instructions for installation can be found at that link.
-Once you have ``conda`` installed, you are ready to proceed.
+The project environment is a ``.venv`` directory in your checkout, built by
+`uv <https://docs.astral.sh/uv/>`_ from the committed ``uv.lock``.
+Every checkout and worktree gets its own ``.venv``, with exactly the versions in
+the lock. Install uv once::
 
-There are two environment options: a **local conda environment** (for personal
-machines) or a **shared environment on the cluster** with a lightweight venv wrapper.
+  :~$ curl -LsSf https://astral.sh/uv/0.13.6/install.sh | sh
 
-To create or update an environment, use ``source environment.sh``. This will
-automatically create the environment if it doesn't exist.
+Then build the environment and activate it::
 
-**Local conda environment** (default)::
+  :~$ make build-env
+  :~$ source .venv/bin/activate
 
-  :~$ source environment.sh
-  ...creates/activates the conda environment...
+``make build-env`` builds or updates ``.venv`` from ``uv.lock``
+(``uv sync --locked``). Run it again whenever you switch branches or pull.
+Pass ``force=yes`` to reinstall every package. Pass ``extras=<extra,...>`` to
+install only those extras from ``pyproject.toml``, for example
+``extras=test,lint``. A plain ``make build-env`` goes back to the full
+environment. To deactivate the environment, run ``deactivate``.
 
-Local conda environments are automatically rebuilt if they are stale (older
-than a week). To deactivate a local conda environment, run ``conda deactivate``.
+``make build-env`` installs packages from the IHME artifactory, so it needs the
+IHME network (the VPN or the cluster).
 
-**Shared environment on the cluster** (recommended for cluster development)::
+This repo does not use conda. ``make build-env`` stops if a named conda
+environment is active, and warns if conda's ``base`` environment is active.
+Run ``conda deactivate`` before you activate ``.venv``.
 
-  :~$ source environment.sh -s
-  ...creates/activates a venv overlay on the shared environment...
+We do not support ``uv run`` for this repository. A plain ``uv run`` updates
+``uv.lock`` when it does not match ``pyproject.toml``, where ``make build-env``
+stops.
 
-To deactivate a shared cluster environment, run ``deactivate``.
+``make`` targets (``make lint``, ``make test-all``, ...) run in ``.venv``
+whether or not it is active.
 
-The shared environment is a conda environment built nightly by Jenkins;
-``source environment.sh -s`` layers a lightweight virtual environment on top
-of it, with this repository installed in editable mode. Note that this
-requires the repository to have been added to the Jenkins shared-environment
-nightly build; until then (or if the shared environment is otherwise
-unavailable), use the local conda environment instead.
+To change dependencies, edit ``pyproject.toml``, run ``make lock-versions``,
+and commit ``uv.lock``. ``make upgrade-versions`` moves every locked version
+to the newest that fits ``pyproject.toml``. ``make upgrade-versions package=<name>``
+moves just one.
 
-**Note that it will not be possible to make artifacts unless you are on the IHME
-network.** By default, the environment installs packages that are only on the IHME
-artifactory, so it can only be built on the IHME network (VPN). To build a public-only
-environment off the network, use ``source environment.sh -p``. That environment can
-run simulations but cannot make artifacts or run ``psimulate``. The full and public
-environments have the same name, so pass ``-f`` to switch between them.
+**Testing an unreleased framework change.** On a branch, point the package at a
+git commit in a ``[tool.uv.sources]`` table in ``pyproject.toml``, then run
+``make lock-versions`` and ``make build-env``::
 
-Additional options are available; pass the ``-h`` flag to see them
-(e.g. ``-f`` to force a rebuild, ``-l`` to install git lfs).
-The underlying ``make`` targets can also be run directly: ``make build-env``
-and ``make build-shared-env``; see the ``help`` target in the ``Makefile``
-for their arguments.
+  [tool.uv.sources]
+  vivarium-public-health = { git = "https://github.com/ihmeuw/vivarium-suite.git", rev = "<commit>", subdirectory = "libs/public-health" }
+
+Such a source must never reach main, and a check fails any pull request into main
+that has a git or path source. Before merging, release the framework change,
+require that release in ``[project] dependencies``, delete the source, and run
+``make lock-versions`` again.
 
 Supported Python versions: 3.11, 3.12, 3.13
+
+uv installs the Python version in ``.python-version``, so you do not need
+Python installed yourself.
 
 Making Artifacts
 ----------------
@@ -135,8 +142,8 @@ artifacts; see the next section for how to do this.
 
 In order to make an artifact for a location (e.g. Pakistan), you will first have to add the
 location to the ``LOCATIONS`` constant in the ``src/{{ cookiecutter.package_name }}/constants/metadata.py`` file.
-Then, you can make the artifact by activating the environment (``source environment.sh``,
-plus ``-s`` for a shared environment) and running the following::
+Then, you can make the artifact by activating the environment
+(``source .venv/bin/activate``) and running the following::
 
   ({{ cookiecutter.package_name }}) :~$ make_artifacts -vvv -l "Pakistan" -o src/{{ cookiecutter.package_name }}/artifacts
 

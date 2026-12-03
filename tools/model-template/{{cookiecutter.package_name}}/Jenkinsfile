@@ -29,6 +29,8 @@ Note that updating the shared repo will take effect on the next pipeline invocat
 library("vivarium_build_utils@${get_vbu_version()}")
 
 reusable_pipeline(
+    // Build the environment from uv.lock instead of a conda environment.
+    uv_lock: true,
     scheduled_branches: [
       // Add additional branches for cron jobs below.
       // Note: Newly added branches will require a manual trigger of the first build 
