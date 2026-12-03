@@ -55,7 +55,7 @@ step.
 ``env`` names the environment whose ``bin`` directories go first on ``PATH`` while the
 command runs, for every part of a command such as ``a && b``. It is a conda env or venv
 name, or the path to its prefix, and it is checked when the pipeline is built or
-previewed. In a model, ``env`` names the other environment the step needs. The example
+planned. In a model, ``env`` names the other environment the step needs. The example
 uses ``sys.prefix``, the pipeline's own environment, so that it runs anywhere. Without
 ``env``, the command runs with the ``PATH`` of the process that runs it, and the two
 kinds of run differ. A local run uses the ``dagger`` process's ``PATH`` as it is. A run

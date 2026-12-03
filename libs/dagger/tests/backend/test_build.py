@@ -181,7 +181,7 @@ def test_pipeline_runs_then_skips_when_unchanged(tmp_path: Path) -> None:
 
 
 def test_editing_an_input_reruns_its_consumer_cone(tmp_path: Path) -> None:
-    """Preview with dry_run, then re-run exactly the tasks downstream of an edited input."""
+    """Plan with dry_run, then re-run exactly the tasks downstream of an edited input."""
     a, b = _write(tmp_path / "a", "a"), _write(tmp_path / "b", "b")
     left, right, joined = tmp_path / "left", tmp_path / "right", tmp_path / "joined"
     tasks = [

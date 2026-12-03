@@ -413,7 +413,7 @@ anything runs. After ``dagger``'s usage line, the message reads:
    Valid steps: 'adults', 'population', 'summary'.
 
 From Python, :func:`~vivarium.dagger.frontend.execution.run` and
-:func:`~vivarium.dagger.frontend.execution.preview` take the same selection as
+:func:`~vivarium.dagger.frontend.execution.plan` take the same selection as
 ``only=``: a string names one step and a list names several, for example
 ``run(pipeline, only=["adults", "summary"])``. ``only=None``, the default, runs every
 step, and an empty list runs no step.

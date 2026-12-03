@@ -29,12 +29,12 @@ is added, an input key that is neither a root input nor an output of a step alre
 added. Every other dependency, such as a notebook step's source notebook or an input of
 a task added with :meth:`Pipeline.add_task`, is checked when the pipeline is built, not
 when the step is added: :func:`~vivarium.dagger.frontend.execution.run`,
-:func:`~vivarium.dagger.frontend.execution.preview` and the ``dagger`` command refuse a
+:func:`~vivarium.dagger.frontend.execution.plan` and the ``dagger`` command refuse a
 pipeline in which a step depends on a step added after it, before any step runs.
 
 A pipeline can still change after it is made, so
 :func:`~vivarium.dagger.frontend.execution.run`,
-:func:`~vivarium.dagger.frontend.execution.preview` and the ``dagger`` command first
+:func:`~vivarium.dagger.frontend.execution.plan` and the ``dagger`` command first
 freeze it into a private snapshot of the steps added so far, and read only that
 snapshot. A step added after a run has started is in the next run, not that one.
 
@@ -77,10 +77,10 @@ STATE_DIR = ".dagger"
 
 
 class Pipeline:
-    """Collect the steps of one run, to run or preview them as a pipeline.
+    """Collect the steps of one run, to run or plan them as a pipeline.
 
     Pass the pipeline to :func:`~vivarium.dagger.frontend.execution.run` or
-    :func:`~vivarium.dagger.frontend.execution.preview`, or return it from a pipeline
+    :func:`~vivarium.dagger.frontend.execution.plan`, or return it from a pipeline
     definition for the ``dagger`` command.
 
     Parameters
@@ -517,7 +517,7 @@ class Pipeline:
         :func:`~vivarium.dagger.frontend.python_step.python_step`, or built by hand as a
         :class:`~vivarium.dagger.backend.task.Task`. The pipeline's registry is private
         and knows only the root inputs and the outputs of steps added with the step
-        methods. So :func:`~vivarium.dagger.frontend.execution.preview` names by path
+        methods. So :func:`~vivarium.dagger.frontend.execution.plan` names by path
         each output of such a task and each input whose key the pipeline does not know,
         and a step added with a step method cannot name one of its outputs as an input.
 
@@ -535,7 +535,7 @@ class Pipeline:
         Add a task after the steps it depends on. This is not checked when the task is
         added. It is checked when the pipeline is built:
         :func:`~vivarium.dagger.frontend.execution.run`,
-        :func:`~vivarium.dagger.frontend.execution.preview` and the ``dagger`` command
+        :func:`~vivarium.dagger.frontend.execution.plan` and the ``dagger`` command
         refuse a pipeline in which a step depends on a step added after it, and name
         both steps.
 
@@ -635,7 +635,7 @@ class _PipelineSnapshot:
     tasks: Sequence[Task]
     # The absolute directory for pytask's configuration, state database and lockfile.
     root: Path
-    # Without a registry, preview names files by path.
+    # Without a registry, plan names files by path.
     registry: FileRegistry | None = None
     resources: Mapping[str, Any] = field(default_factory=dict)
     # Each step's kind by step name, as the Pipeline method that added it names it:

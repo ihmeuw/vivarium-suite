@@ -104,7 +104,7 @@ step runs a shell command, a notebook step runs a notebook with papermill, and a
 simulation step runs ``psimulate run``. These three can run in another environment,
 named by ``env``.
 
-Preview the run, then run every step in this process, or only the steps that a named
+Plan the run, then run every step in this process, or only the steps that a named
 step needs:
 
 .. code-block:: console

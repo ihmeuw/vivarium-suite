@@ -5,7 +5,7 @@ The dagger command
 ==================
 
 The ``dagger`` command runs a Python pipeline definition from the command line, as it
-runs a workflow YAML file (see :doc:`yaml_runner`). It can preview which steps a run would
+runs a workflow YAML file (see :doc:`yaml_runner`). It can show which steps a run would
 execute and why, run every step or only the steps that a named step needs, force named
 steps to run, print what each step reads, writes and runs, and draw the steps and the
 files between them as a graph. It is installed with ``vivarium-dagger``. This version
@@ -48,7 +48,7 @@ Each command takes ``-c/--config``, except ``dagger restart``.
        :ref:`forcing_a_step`.
    * - ``dagger inspect plan -c DEFINITION``
      - Shows which steps a run would execute, and why. Runs nothing. See
-       :ref:`previewing_a_run`.
+       :ref:`planning_a_run`.
    * - ``dagger inspect steps -c DEFINITION [STEP]...``
      - Prints what each step, or each named step, reads, writes and runs. See
        :ref:`showing_a_definition`.

@@ -59,7 +59,7 @@ from vivarium.dagger.backend.lock import (
     RunLocked,
     run_lock,
 )
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.bridge import execute
 from vivarium.dagger.bridge import plugin as bridge_plugin
@@ -787,16 +787,16 @@ def test_a_dry_run_or_explanation_with_jobmon_takes_no_lock(
     assert jobmon.plans == []
 
 
-def test_a_preview_takes_no_lock(tmp_path: Path) -> None:
-    """preview() of a root creates no <root>/run.lock, and while a child holds run_lock on that file it still returns a plan."""
+def test_a_plan_takes_no_lock(tmp_path: Path) -> None:
+    """plan() of a root creates no <root>/run.lock, and while a child holds run_lock on that file it still returns a plan."""
     lock = run_lock_path(tmp_path)
     tasks = chain_and_independent(registry(tmp_path))
     root = build_root(tmp_path)
 
-    preview(tasks, root)
+    plan(tasks, root)
     created = lock.exists()
     with held_lock(lock):
-        plan = preview(tasks, root)
+        planned = plan(tasks, root)
 
     assert not created
-    assert sorted(step.name for step in plan) == sorted(PLAN_ORDER)
+    assert sorted(step.name for step in planned) == sorted(PLAN_ORDER)

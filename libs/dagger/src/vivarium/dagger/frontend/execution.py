@@ -1,4 +1,4 @@
-"""Run or preview a whole pipeline by step name, and report how a run ended.
+"""Run or plan a whole pipeline by step name, and report how a run ended.
 
 The verbs here take the :class:`~vivarium.dagger.frontend.builder.Pipeline` that a
 pipeline definition builds. Each first freezes it into a private snapshot of the steps
@@ -7,13 +7,13 @@ pipeline, or only the named steps and their ancestors, and can force named steps
 even when they are up to date. In this alpha no step that a step method adds is up to date,
 because each gets a new code identity on every build, so every such step runs, or, with
 ``only``, every step it selects with its ancestors and the forced steps.
-:func:`preview` returns the plan without running anything,
+:func:`plan` returns the plan without running anything,
 with each reason naming, where it can, a file key or a step instead of a file path or a
 pytask node name. :func:`run` describes a failed command or notebook step without its
 generated command and names a step that calls ``sys.exit``.
 
 Step order is the order in which the steps were added to the pipeline. The outcomes that
-:func:`run` returns, the plan that :func:`preview` returns, the failures, outcomes and
+:func:`run` returns, the plan that :func:`plan` returns, the failures, outcomes and
 message entries of a :class:`StepFailed` that :func:`run` raises, and the outcomes of a
 :class:`RunInterrupted` that it raises are in step order, whatever order the steps ran
 or failed in. A step must be added after the steps it depends on. Both verbs check this
@@ -66,8 +66,8 @@ from vivarium.dagger.backend.build import (
 )
 from vivarium.dagger.backend.lock import RUN_LOCK_NAME, RUN_REFUSED_KEY, RunLocked, run_lock
 from vivarium.dagger.backend.nodes import RunDirectoryNode
-from vivarium.dagger.backend.preview import PlanFailed, StepPreview
-from vivarium.dagger.backend.preview import preview as backend_preview
+from vivarium.dagger.backend.plan import PlanFailed, StepPlan
+from vivarium.dagger.backend.plan import plan as backend_plan
 from vivarium.dagger.backend.task import Task, check_unique_task_names
 from vivarium.dagger.bridge.plugin import BRIDGE_KEYS, LOCAL_ONLY_MODES
 from vivarium.dagger.bridge.state import RUN_STATE_KEY, RunState
@@ -454,12 +454,10 @@ def _run(
     return result
 
 
-def preview(
-    pipeline: Pipeline, *, only: str | Iterable[str] | None = None
-) -> list[StepPreview]:
+def plan(pipeline: Pipeline, *, only: str | Iterable[str] | None = None) -> list[StepPlan]:
     """Return the plan for ``pipeline``, with each reason's node named in pipeline terms.
 
-    Like the backend :func:`~vivarium.dagger.backend.preview.preview`, this runs nothing
+    Like the backend :func:`~vivarium.dagger.backend.plan.plan`, this runs nothing
     and writes nothing under the pipeline's state root once the pipeline has run, not
     even pytask's file-hash cache, so it is safe while a run of the same pipeline holds
     its lock. On a pipeline that never ran, it creates the state root, its
@@ -487,7 +485,7 @@ def preview(
 
     Returns
     -------
-        One :class:`~vivarium.dagger.backend.preview.StepPreview` per step, in step
+        One :class:`~vivarium.dagger.backend.plan.StepPlan` per step, in step
         order.
 
     Raises
@@ -496,23 +494,23 @@ def preview(
         If ``only`` names a step that is not in the pipeline, the backend rejects the
         tasks, as it does when a step depends on a step added after it, or pytask cannot
         collect or plan them, as for :func:`run`. When the backend raises
-        :class:`~vivarium.dagger.backend.preview.PlanFailed`, the error's ``exit_code``
+        :class:`~vivarium.dagger.backend.plan.PlanFailed`, the error's ``exit_code``
         is that error's; otherwise it is ``None``.
     TypeError
         If ``pipeline`` is not a :class:`~vivarium.dagger.frontend.builder.Pipeline`,
         as for :func:`run`.
     """
-    return _preview(freeze(pipeline), only=only)
+    return _plan(freeze(pipeline), only=only)
 
 
-def _preview(
+def _plan(
     pipeline: _PipelineSnapshot, *, only: str | Iterable[str] | None = None
-) -> list[StepPreview]:
-    """Return the plan for the snapshot ``pipeline``, as :func:`preview` describes."""
+) -> list[StepPlan]:
+    """Return the plan for the snapshot ``pipeline``, as :func:`plan` describes."""
     _check_unique_steps(pipeline)
     selected = None if only is None else _resolve(pipeline, only)
     try:
-        plan = backend_preview(pipeline.tasks, pipeline.root, selected=selected)
+        plan = backend_plan(pipeline.tasks, pipeline.root, selected=selected)
     except (ValueError, RuntimeError) as error:
         exit_code = error.exit_code if isinstance(error, PlanFailed) else None
         raise PipelineError(str(error), exit_code=exit_code) from error
@@ -738,7 +736,7 @@ def _describe(step: str, error: BaseException) -> str:
 
 
 def _labels(pipeline: _PipelineSnapshot) -> dict[str, str]:
-    """Map the node names in pytask's reasons to the labels :func:`preview` shows."""
+    """Map the node names in pytask's reasons to the labels :func:`plan` shows."""
     registry = pipeline.registry
     labels: dict[str, str] = {}
     for task in pipeline.tasks:

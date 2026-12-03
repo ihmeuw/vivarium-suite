@@ -9,7 +9,7 @@ Command line interface for ``dagger``.
 pipeline definition (``path/to/file.py`` or ``package.module``, either optionally
 followed by ``:function``), and the command uses the matching frontend. A YAML workflow
 runs through Jobmon as :doc:`/reference/yaml_runner` describes. A pipeline definition is
-run, previewed, forced, shown or drawn as :doc:`/reference/commands` describes; ``run``
+run, planned, forced, shown or drawn as :doc:`/reference/commands` describes; ``run``
 and ``force`` run its steps through Jobmon, or in this process with ``--local``. In this
 alpha every step of a definition runs on every run.
 
@@ -32,7 +32,7 @@ from vivarium.dagger.frontend import cli as definitions
 
 # The YAML commands import vivarium.dagger.runner and vivarium.dagger.config inside their
 # bodies, because both import Jobmon, which only the ``cluster`` extra installs. A
-# pipeline definition imports Jobmon only when the bridge runs its workflow, so a preview
+# pipeline definition imports Jobmon only when the bridge runs its workflow, so a plan
 # and a run with --local need no Jobmon.
 
 _YAML_SUFFIXES = (".yaml", ".yml")
@@ -410,7 +410,7 @@ def plan(config: Path | str, until: tuple[str, ...]) -> None:
     does not leave out would run.
     """
     definition = _require_definition(click.get_current_context(), config)
-    definitions.preview_definition(definition, until)
+    definitions.plan_definition(definition, until)
 
 
 @inspect.command(name="steps")
@@ -429,7 +429,7 @@ def show_steps(config: Path | str, steps: tuple[str, ...]) -> None:
     depend on each other in a cycle.
     """
     definition = _require_definition(click.get_current_context(), config)
-    definitions.show_definition(definition, steps)
+    definitions.steps_definition(definition, steps)
 
 
 @inspect.command()

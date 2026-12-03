@@ -117,7 +117,7 @@ def graph(pipeline: Pipeline, path: Path | str) -> None:
     """Write the graph of ``pipeline``'s steps and the files between them to ``path``.
 
     The module docstring describes the graph and the formats. Like
-    :func:`~vivarium.dagger.frontend.execution.preview`, this first freezes ``pipeline``,
+    :func:`~vivarium.dagger.frontend.execution.plan`, this first freezes ``pipeline``,
     so a step added afterwards is not drawn. Nothing runs, pytask's state is not read,
     and ``path`` is the only file written. Its folder must exist. For an image, ``dot``
     draws the image to its standard output and this function then writes it to ``path``,

@@ -19,7 +19,7 @@ from vivarium.dagger.backend.build import (
     run_command_with_bin_path,
 )
 from vivarium.dagger.backend.nodes import file_node
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.backend.task import Task
 
 _TOOL = "vivarium_dagger_env_probe"
@@ -288,18 +288,18 @@ def test_build_rejects_unresolved_envs_before_any_task_runs(tmp_path: Path) -> N
     assert not (root / "pytask.lock").exists()
 
 
-def test_preview_rejects_unresolved_envs(tmp_path: Path) -> None:
-    """preview() raises the same ValueError for an unresolved env."""
+def test_plan_rejects_unresolved_envs(tmp_path: Path) -> None:
+    """plan() raises the same ValueError for an unresolved env."""
     missing, product = str(tmp_path / "missing"), tmp_path / "product.txt"
     tasks = [_command_task("alpha", f"touch {product}", missing, product)]
 
     with pytest.raises(ValueError) as built:
         build(tasks, tmp_path / "state")
-    with pytest.raises(ValueError) as previewed:
-        preview(tasks, tmp_path / "state")
+    with pytest.raises(ValueError) as planned:
+        plan(tasks, tmp_path / "state")
 
-    assert missing in str(previewed.value)
-    assert str(previewed.value) == str(built.value)
+    assert missing in str(planned.value)
+    assert str(planned.value) == str(built.value)
 
 
 def test_build_resolves_each_distinct_env_once(

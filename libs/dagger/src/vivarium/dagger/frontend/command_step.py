@@ -90,7 +90,7 @@ def command_step(
     env
         The environment whose ``bin`` directories go first on ``PATH`` while the command
         runs: a conda env or venv name, or a path to its prefix. Resolved when the
-        pipeline is built or previewed, not here. ``None`` runs the command with the
+        pipeline is built or planned, not here. ``None`` runs the command with the
         ``PATH`` of the process that runs it. For a local run that is the ``dagger``
         process's ``PATH`` as it is. For a run through Jobmon it is the compute node's
         ``PATH`` with the ``bin`` directory of the environment ``dagger`` runs in put

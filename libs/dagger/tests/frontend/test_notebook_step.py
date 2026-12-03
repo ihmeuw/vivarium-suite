@@ -28,7 +28,7 @@ from tests.frontend.notebooks import (
     write_source_notebook,
 )
 from vivarium.dagger.backend.build import build, outcomes, run_command
-from vivarium.dagger.backend.preview import Reason, preview
+from vivarium.dagger.backend.plan import Reason, plan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.frontend.notebook_step import (
@@ -1002,27 +1002,27 @@ def test_unchanged_notebook_step_skips_on_rebuild(converged: _Converged) -> None
     assert rebuilt == {_STALE_STEP: TaskOutcome.SKIP_UNCHANGED}
 
 
-def test_changed_parameter_makes_preview_report_the_command_changed(
+def test_changed_parameter_makes_plan_report_the_command_changed(
     converged: _Converged,
 ) -> None:
-    """After a build, a preview with one parameter changed reports the step as would-run with '<step>::__command__' among its reasons."""
+    """After a build, a plan with one parameter changed reports the step as would-run with '<step>::__command__' among its reasons."""
     assert converged.first == {_STALE_STEP: TaskOutcome.SUCCESS}
 
-    [step] = preview(converged.tasks(location="180"), converged.state)
+    [step] = plan(converged.tasks(location="180"), converged.state)
 
     command = f"{_STALE_STEP}::__command__"
     assert step.would_run
     assert Reason(node=command, kind="changed") in step.reasons, step.reasons
 
 
-def test_edited_source_notebook_makes_preview_report_it_changed(
+def test_edited_source_notebook_makes_plan_report_it_changed(
     converged: _Converged,
 ) -> None:
-    """After a build, a preview with the source notebook edited reports the step as would-run with the notebook's path among its reasons."""
+    """After a build, a plan with the source notebook edited reports the step as would-run with the notebook's path among its reasons."""
     assert converged.first == {_STALE_STEP: TaskOutcome.SUCCESS}
 
     with Perturbed(converged.source, b"\n"):
-        [step] = preview(converged.tasks(), converged.state)
+        [step] = plan(converged.tasks(), converged.state)
 
     notebook_path = converged.source.resolve().as_posix()
     assert step.would_run

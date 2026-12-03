@@ -11,7 +11,7 @@ from pluggy import PluginManager
 from pytask import TaskOutcome
 
 from vivarium.dagger.backend.build import build, outcomes
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.bridge import execute
 from vivarium.dagger.bridge.execute import RUNS_DIR
 from vivarium.dagger.bridge.plugin import (
@@ -240,15 +240,15 @@ def test_a_build_without_jobmon_runs_locally_and_binds_no_plan(
     assert not (fx.state / RUNS_DIR).exists()
 
 
-def test_preview_with_jobmon_stays_local(tmp_path: Path, fake_jobmon: FakeJobmon) -> None:
-    """preview(tasks, root, jobmon=True) returns the same plan as preview without it, and FakeJobmon records no plan."""
+def test_plan_with_jobmon_stays_local(tmp_path: Path, fake_jobmon: FakeJobmon) -> None:
+    """plan(tasks, root, jobmon=True) returns the same plan as plan without it, and FakeJobmon records no plan."""
     fx = build_fixture(tmp_path)
 
-    bridged = preview(fx.tasks, fx.state, jobmon=True)
-    local = preview(fx.tasks, fx.state)
+    bridged = plan(fx.tasks, fx.state, jobmon=True)
+    local = plan(fx.tasks, fx.state)
 
-    plan = [(step.name, step.outcome) for step in bridged]
-    assert plan == [(step.name, step.outcome) for step in local]
+    planned = [(step.name, step.outcome) for step in bridged]
+    assert planned == [(step.name, step.outcome) for step in local]
     assert fake_jobmon.plans == []
     assert not any(fx.registry.path_for(step).exists() for step in fx.steps)
 

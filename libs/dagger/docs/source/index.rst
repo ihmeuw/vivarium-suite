@@ -7,7 +7,7 @@ Python :class:`~vivarium.dagger.frontend.builder.Pipeline` with steps that each 
 the files they read and write. Dagger wires each step to the steps that produce its
 inputs and hands the steps to
 `pytask <https://pytask-dev.readthedocs.io/en/stable/>`_, which runs them in order, in
-this process or on the cluster through Jobmon. The ``dagger`` command previews, runs,
+this process or on the cluster through Jobmon. The ``dagger`` command plans, runs,
 forces, shows and draws the steps of a pipeline definition (see
 :ref:`pipeline_definitions` and :ref:`command_reference`). This version is an alpha that runs every step of a pipeline
 definition on every run, as :ref:`what_the_alpha_does` describes.

@@ -9,10 +9,10 @@ a pipeline definition
 without running a step. The examples on this page use the definition in
 :ref:`pipeline_definitions`.
 
-.. _previewing_a_run:
+.. _planning_a_run:
 
-Previewing a run
-----------------
+Planning a run
+--------------
 
 .. code-block:: console
 
@@ -58,7 +58,7 @@ Showing what a definition compiled to
 anything
 or writing anything. Like ``dagger inspect plan``, it exits with status 2 if the pipeline's
 root cannot be written, if a step is added before a step it depends on, or if steps
-depend on each other in a cycle, with the message a preview gives. Each step is a block
+depend on each other in a cycle, with the message a plan gives. Each step is a block
 of labeled lines, in the order the definition adds the steps: the step's name and kind,
 and its env if it has one; one ``input`` or ``output`` line per file; and a ``runs``
 line with the step's whole shell command, or, for a python step, a ``calls`` line with

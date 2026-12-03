@@ -41,7 +41,7 @@ from vivarium.dagger.cli import dagger
 from vivarium.dagger.frontend import cli as frontend_cli
 from vivarium.dagger.frontend import load_pipeline
 from vivarium.dagger.frontend.builder import _PipelineSnapshot
-from vivarium.dagger.frontend.execution import _preview, _run
+from vivarium.dagger.frontend.execution import _plan, _run
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.harness import FakeJobmon, Perturbed
 
@@ -487,7 +487,7 @@ _THEN_NEXT = '"$1" run -c "$2" --local && touch "$3"'
 """A shell list that runs ``dagger run`` and, only if it succeeds, a next command."""
 
 _RUN_LINE = re.compile(r"run  ([^:\s]+)(: .+)?")
-"""A preview line for a step that would run."""
+"""A plan line for a step that would run."""
 
 _PLAN_LINE = re.compile(r"run  \S+(: .+)?|skip \S+: .+|\d+ of \d+ steps? would run\.")
 """Any line ``dagger inspect plan`` prints for a successful plan."""
@@ -702,14 +702,14 @@ def _product(directory: Path, step: str) -> Path:
     return directory / "out" / "run1" / f"{step}.parquet"
 
 
-def _plan(result: Result) -> list[str]:
+def _plan_lines(result: Result) -> list[str]:
     """Return the non-blank lines ``dagger inspect plan`` wrote to standard output."""
     return [line for line in result.stdout.splitlines() if line.strip()]
 
 
 def _would_run(result: Result) -> list[str]:
     """Return the steps ``dagger inspect plan`` printed as would-run, in its order."""
-    matches = (_RUN_LINE.fullmatch(line) for line in _plan(result))
+    matches = (_RUN_LINE.fullmatch(line) for line in _plan_lines(result))
     return [match.group(1) for match in matches if match]
 
 
@@ -768,9 +768,9 @@ def test_help_lists_the_subcommands_and_no_others(
     assert listed == expected
 
 
-@pytest.mark.parametrize("name", ["preview", "show", "graph"])
+@pytest.mark.parametrize("name", ["plan", "show", "graph"])
 def test_the_former_top_level_names_are_not_commands(tmp_path: Path, name: str) -> None:
-    """'dagger preview', 'dagger show' and 'dagger graph' exit 2 with click's 'No such command' message."""
+    """'dagger plan', 'dagger show' and 'dagger graph' exit 2 with click's 'No such command' message."""
     path = _write_definition(tmp_path, _CHAIN)
 
     result = _dagger(name, "-c", str(path))
@@ -956,14 +956,14 @@ def test_pytask_stopping_without_a_recorded_error_exits_one_with_a_readable_mess
 # dagger inspect plan
 
 
-def test_preview_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> None:
+def test_plan_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> None:
     """'dagger inspect plan -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per out-of-date step, naming files as "file '<key>'" and code as "code of '<step>'", with no absolute path, then an '<n> of <m> steps would run.' line."""
     path = _write_definition(tmp_path, _KEYED_CHAIN)
 
     result = _invoke("inspect plan", str(path))
 
     assert result.exit_code == 0, _describe(result)
-    lines = _plan(result)
+    lines = _plan_lines(result)
     assert len(lines) == 4, result.output
     assert _would_run(result) == ["a", "b", "c"]
     assert lines[0].startswith("run  a: ")
@@ -974,7 +974,7 @@ def test_preview_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> N
     assert str(tmp_path.resolve()) not in result.output
 
 
-def test_preview_writes_no_output_and_prints_no_pytask_output(tmp_path: Path) -> None:
+def test_plan_writes_no_output_and_prints_no_pytask_output(tmp_path: Path) -> None:
     """After 'dagger inspect plan', no output exists and the output contains none of pytask's own output, such as its 'Start pytask session' banner or its table."""
     path = _write_definition(tmp_path, _CHAIN)
 
@@ -988,7 +988,7 @@ def test_preview_writes_no_output_and_prints_no_pytask_output(tmp_path: Path) ->
     assert all(_PLAN_LINE.fullmatch(line) for line in lines), result.output
 
 
-def test_preview_until_reports_the_other_steps_as_not_selected(tmp_path: Path) -> None:
+def test_plan_until_reports_the_other_steps_as_not_selected(tmp_path: Path) -> None:
     """'dagger inspect plan -c def.py --until a' prints 'skip <step>: not selected' for each step outside a's ancestors."""
     path = _write_definition(tmp_path, _CHAIN)
 
@@ -996,14 +996,14 @@ def test_preview_until_reports_the_other_steps_as_not_selected(tmp_path: Path) -
 
     assert result.exit_code == 0, _describe(result)
     assert _would_run(result) == ["a"]
-    assert _plan(result)[1:] == [
+    assert _plan_lines(result)[1:] == [
         "skip b: not selected",
         "skip c: not selected",
         "1 of 3 steps would run.",
     ]
 
 
-def test_preview_reports_a_current_step_as_unchanged(tmp_path: Path) -> None:
+def test_plan_reports_a_current_step_as_unchanged(tmp_path: Path) -> None:
     """With stable code identities and after a full run, 'dagger inspect plan' prints 'skip <step>: unchanged' for every step and '0 of <m> steps would run.'."""
     path = _write_definition(tmp_path, _CHAIN)
     ran = _invoke("run", str(path))
@@ -1012,7 +1012,7 @@ def test_preview_reports_a_current_step_as_unchanged(tmp_path: Path) -> None:
     result = _invoke("inspect plan", str(path))
 
     assert result.exit_code == 0, _describe(result)
-    assert _plan(result) == [
+    assert _plan_lines(result) == [
         "skip a: unchanged",
         "skip b: unchanged",
         "skip c: unchanged",
@@ -1020,17 +1020,17 @@ def test_preview_reports_a_current_step_as_unchanged(tmp_path: Path) -> None:
     ]
 
 
-def test_preview_of_a_step_without_registry_keys_prints_the_raw_node_name(
+def test_plan_of_a_step_without_registry_keys_prints_the_raw_node_name(
     tmp_path: Path,
 ) -> None:
-    """A pipeline of hand-built command tasks with no registry previews without error, and its reasons show the file's path as pytask names it."""
+    """A pipeline of hand-built command tasks with no registry plans without error, and its reasons show the file's path as pytask names it."""
     (tmp_path / "source.txt").write_text("x")
     path = _write_definition(tmp_path, _UNREGISTERED)
 
     result = _invoke("inspect plan", str(path))
 
     assert result.exit_code == 0, _describe(result)
-    lines = _plan(result)
+    lines = _plan_lines(result)
     assert len(lines) == 2, result.output
     assert lines[0].startswith("run  copy: ")
     assert file_node(tmp_path / "source.txt").name in lines[0]
@@ -1230,7 +1230,7 @@ def test_a_relative_pipeline_root_exits_two_naming_the_root(tmp_path: Path) -> N
 
 
 def test_a_pipeline_the_backend_rejects_exits_two_with_its_reason(tmp_path: Path) -> None:
-    """A pipeline whose command step declares an env that does not resolve exits 2 from run and from preview, prints the backend's reason naming the env, and runs nothing."""
+    """A pipeline whose command step declares an env that does not resolve exits 2 from run and from plan, prints the backend's reason naming the env, and runs nothing."""
     path = _write_definition(tmp_path, _UNRESOLVED_ENV)
 
     for verb in ("run", "inspect plan"):
@@ -1244,10 +1244,10 @@ def test_a_pipeline_the_backend_rejects_exits_two_with_its_reason(tmp_path: Path
 # Use cases and the documented examples
 
 
-def test_an_operator_previews_runs_until_a_step_then_completes_and_forces(
+def test_an_operator_plans_runs_until_a_step_then_completes_and_forces(
     tmp_path: Path,
 ) -> None:
-    """With stable code identities: preview lists every step as run; run --until b runs a and b; preview then lists only c as run; run executes only c; force b runs b again; every command exits 0."""
+    """With stable code identities: plan lists every step as run; run --until b runs a and b; plan then lists only c as run; run executes only c; force b runs b again; every command exits 0."""
     spec = str(_write_definition(tmp_path, _CHAIN))
 
     planned = _invoke("inspect plan", spec)
@@ -1260,7 +1260,7 @@ def test_an_operator_previews_runs_until_a_step_then_completes_and_forces(
 
     replanned = _invoke("inspect plan", spec)
     assert replanned.exit_code == 0, _describe(replanned)
-    assert _plan(replanned)[:2] == ["skip a: unchanged", "skip b: unchanged"]
+    assert _plan_lines(replanned)[:2] == ["skip a: unchanged", "skip b: unchanged"]
     assert _would_run(replanned) == ["c"]
 
     rest = _invoke("run", spec)
@@ -1293,7 +1293,7 @@ def test_an_operator_fixes_a_failed_step_and_reruns(tmp_path: Path) -> None:
 
 
 def test_every_command_in_the_docs_page_exits_zero(tmp_path: Path) -> None:
-    """Each '$ dagger ...' line on the user guide's pages inspecting.rst, running.rst and jobmon.rst, run in that order under FakeJobmon with SLURM_JOB_ID unset on a copy of tests/frontend/pipeline_example/pipeline.py in tmp_path, exits 0; the pages show at least one example of run, preview and force, and at least one run without --local, which binds a plan."""
+    """Each '$ dagger ...' line on the user guide's pages inspecting.rst, running.rst and jobmon.rst, run in that order under FakeJobmon with SLURM_JOB_ID unset on a copy of tests/frontend/pipeline_example/pipeline.py in tmp_path, exits 0; the pages show at least one example of run, plan and force, and at least one run without --local, which binds a plan."""
     prompt = "$ dagger "
     commands = [
         line.strip().removeprefix(prompt)
@@ -1321,7 +1321,7 @@ def test_every_command_in_the_docs_page_exits_zero(tmp_path: Path) -> None:
 
 
 def test_the_quickstart_runs_as_its_page_shows(tmp_path: Path) -> None:
-    """Each '$ dagger ...' line of docs/source/tutorials/quickstart.rst, run in order in tmp_path on a copy of tests/frontend/pipeline_example/pipeline.py, exits 0; the first preview and 'dagger inspect steps' print the page's two samples, with the sample's folder replaced by tmp_path; the run folder holds the three files the page lists, summary.csv holds the page's two lines, and graph.mmd is the sample of the page on preview, show and graph."""
+    """Each '$ dagger ...' line of docs/source/tutorials/quickstart.rst, run in order in tmp_path on a copy of tests/frontend/pipeline_example/pipeline.py, exits 0; the first plan and 'dagger inspect steps' print the page's two samples, with the sample's folder replaced by tmp_path; the run folder holds the three files the page lists, summary.csv holds the page's two lines, and graph.mmd is the sample of the page on plan, show and graph."""
     page = (_USER_GUIDE.parent / "tutorials" / "quickstart.rst").read_text()
     prompt = "$ dagger "
     commands = [
@@ -1359,7 +1359,7 @@ def test_the_quickstart_runs_as_its_page_shows(tmp_path: Path) -> None:
 def test_an_interrupt_while_loading_exits_130_with_the_verbs_message(
     tmp_path: Path, command: str
 ) -> None:
-    """A definition that raises KeyboardInterrupt at import exits 130 under run, preview and force (with a STEP), with no traceback; only run and force add to run the same command again to run the pipeline again."""
+    """A definition that raises KeyboardInterrupt at import exits 130 under run, plan and force (with a STEP), with no traceback; only run and force add to run the same command again to run the pipeline again."""
     path = _write_definition(tmp_path, _INTERRUPTED_WHILE_LOADING)
     steps: list[str] = ["a"] if command == "force" else []
 
@@ -1420,7 +1420,7 @@ def test_a_root_that_cannot_be_created_exits_two_naming_the_root(tmp_path: Path)
     assert _calls(tmp_path) == []
 
 
-def test_preview_shows_pytasks_output_when_pytask_stops_the_plan(tmp_path: Path) -> None:
+def test_plan_shows_pytasks_output_when_pytask_stops_the_plan(tmp_path: Path) -> None:
     """With a malformed pytask.toml under the root, 'dagger inspect plan' exits 1, prints no plan on stdout, and writes pytask's TOMLDecodeError output to stderr before dagger's line naming CONFIGURATION_FAILED."""
     path = _write_definition(tmp_path, _CHAIN)
     (tmp_path / "state").mkdir()
@@ -1429,13 +1429,13 @@ def test_preview_shows_pytasks_output_when_pytask_stops_the_plan(tmp_path: Path)
     result = _invoke("inspect plan", str(path))
 
     assert result.exit_code == 1, _describe(result)
-    assert not any(_PLAN_LINE.fullmatch(line) for line in _plan(result)), result.stdout
+    assert not any(_PLAN_LINE.fullmatch(line) for line in _plan_lines(result)), result.stdout
     assert _in_order(
         result.stderr, "TOMLDecodeError", _stopped("CONFIGURATION_FAILED")
     ), result.stderr
 
 
-def test_preview_of_a_step_whose_input_file_is_missing_exits_one_with_pytasks_report(
+def test_plan_of_a_step_whose_input_file_is_missing_exits_one_with_pytasks_report(
     tmp_path: Path,
 ) -> None:
     """A hand-built command step whose input file does not exist makes 'dagger inspect plan' exit 1, with pytask's report naming the missing file on stderr before dagger's line naming FAILED."""
@@ -1444,7 +1444,7 @@ def test_preview_of_a_step_whose_input_file_is_missing_exits_one_with_pytasks_re
     result = _invoke("inspect plan", str(path))
 
     assert result.exit_code == 1, _describe(result)
-    assert not any(_PLAN_LINE.fullmatch(line) for line in _plan(result)), result.stdout
+    assert not any(_PLAN_LINE.fullmatch(line) for line in _plan_lines(result)), result.stdout
     assert _in_order(result.stderr, "absent_input.txt", _stopped("FAILED")), result.stderr
     assert not (tmp_path / "read.txt").exists()
 
@@ -1508,7 +1508,7 @@ def test_a_double_claim_of_added_tasks_names_the_path(tmp_path: Path) -> None:
 def test_a_dependency_cycle_exits_two_with_pytasks_message(
     tmp_path: Path, command: str
 ) -> None:
-    """Two hand-built command steps that each read the other's output exit 2 under run and preview, with 'DAG_FAILED' and pytask's 'contains cycles' text on stderr, no "pytask stopped the build" line, and (for preview) no captured pytask session output such as 'Start pytask session'."""
+    """Two hand-built command steps that each read the other's output exit 2 under run and plan, with 'DAG_FAILED' and pytask's 'contains cycles' text on stderr, no "pytask stopped the build" line, and (for plan) no captured pytask session output such as 'Start pytask session'."""
     path = _write_definition(tmp_path, _CYCLE)
 
     result = _invoke(command, str(path))
@@ -1521,7 +1521,9 @@ def test_a_dependency_cycle_exits_two_with_pytasks_message(
     assert not (tmp_path / "y.txt").exists()
     if command == "inspect plan":
         assert "Start pytask session" not in result.output, result.output
-        assert not any(_PLAN_LINE.fullmatch(line) for line in _plan(result)), result.stdout
+        assert not any(
+            _PLAN_LINE.fullmatch(line) for line in _plan_lines(result)
+        ), result.stdout
 
 
 def test_a_root_under_a_file_exits_two_naming_the_root(tmp_path: Path) -> None:
@@ -1653,7 +1655,7 @@ def test_a_root_through_a_symlink_to_a_directory_is_accepted(tmp_path: Path) -> 
 _WORKFLOW_YAML = "workflow:\n  name: w\n  steps: []\n"
 """A workflow YAML file's text; the tests that use it stop before it is read."""
 
-_HELP_AND_PREVIEW = """
+_HELP_AND_PLAN = """
 import sys
 
 from click.testing import CliRunner
@@ -1690,7 +1692,7 @@ def test_jobmon_options_with_local_exit_two_saying_they_need_a_jobmon_run(
 
 @pytest.mark.parametrize("suffix", [".yaml", ".yml"])
 @pytest.mark.parametrize("verb, args", [("inspect plan", []), ("force", ["a", "--local"])])
-def test_preview_and_force_refuse_a_workflow_yaml_file(
+def test_plan_and_force_refuse_a_workflow_yaml_file(
     tmp_path: Path, suffix: str, verb: str, args: list[str]
 ) -> None:
     """'dagger inspect plan' and 'dagger force' with a .yaml or .yml file exit 2 saying they take a Python pipeline definition."""
@@ -1739,12 +1741,12 @@ def test_a_missing_yaml_file_is_a_usage_error(tmp_path: Path) -> None:
     assert "does not exist" in result.stderr
 
 
-def test_dagger_help_and_a_preview_do_not_import_jobmon(tmp_path: Path) -> None:
+def test_dagger_help_and_a_plan_do_not_import_jobmon(tmp_path: Path) -> None:
     """In a fresh interpreter, 'dagger --help', 'dagger run --help' and 'dagger inspect plan -c def.py' on a definition exit 0 and leave jobmon out of sys.modules."""
     path = _write_definition(tmp_path, _CHAIN)
 
     completed = subprocess.run(
-        [sys.executable, "-c", _HELP_AND_PREVIEW, str(path)],
+        [sys.executable, "-c", _HELP_AND_PLAN, str(path)],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -2314,7 +2316,7 @@ def test_the_verbs_shared_name_check_is_reported_as_a_definition_problem(
     snapshot = _shared_name_snapshot(tmp_path)
     calls: dict[str, Callable[[], object]] = {
         "run": lambda: _run(snapshot, only=requested or None),
-        "inspect plan": lambda: frontend_cli._quiet_preview(snapshot, requested),
+        "inspect plan": lambda: frontend_cli._quiet_plan(snapshot, requested),
     }
 
     def verb_call() -> None:
@@ -2452,7 +2454,7 @@ def test_a_syntax_error_in_a_module_the_definition_imports_keeps_the_import_line
     assert re.search(r"\[\d+ framework frames? hidden\]", errors), errors
 
 
-def test_a_syntax_error_with_preview_and_force_is_shown_the_same_way(tmp_path: Path) -> None:
+def test_a_syntax_error_with_plan_and_force_is_shown_the_same_way(tmp_path: Path) -> None:
     """'dagger inspect plan' and 'dagger force' on a definition with a syntax error exit 2 with the same short report as 'dagger run'."""
     path = _write_definition(tmp_path, _UNPARSABLE)
     ran = _invoke("run", str(path))
@@ -2536,7 +2538,7 @@ def test_the_command_example_runs_with_dagger_run_local(tmp_path: Path) -> None:
     assert summary == ["adults", "70"]
 
 
-def test_the_command_example_previews_every_step_before_its_first_run(tmp_path: Path) -> None:
+def test_the_command_example_plans_every_step_before_its_first_run(tmp_path: Path) -> None:
     """'dagger inspect plan -c pipeline.py' on a fresh copy of tests/frontend/command_example exits 0, lists population, adults and summary as would-run in that order, and writes no output."""
     definition = _copy_command_example(tmp_path)
 
@@ -2548,13 +2550,13 @@ def test_the_command_example_previews_every_step_before_its_first_run(tmp_path: 
     assert written == []
 
 
-def test_editing_the_command_example_script_makes_preview_name_it(tmp_path: Path) -> None:
-    """With the copy's pipeline loaded by load_pipeline and frozen with a stable code identity on each step, after a successful _run() an edit to the copied select_adults.py makes _preview() report that adults would run with "file 'select_adults.py'" among its reasons."""
+def test_editing_the_command_example_script_makes_plan_name_it(tmp_path: Path) -> None:
+    """With the copy's pipeline loaded by load_pipeline and frozen with a stable code identity on each step, after a successful _run() an edit to the copied select_adults.py makes _plan() report that adults would run with "file 'select_adults.py'" among its reasons."""
     pipeline = stable_snapshot(load_pipeline(str(_copy_command_example(tmp_path))))
     assert _run(pipeline) == dict.fromkeys(_EXAMPLE_STEPS, TaskOutcome.SUCCESS)
 
     with Perturbed(tmp_path / "select_adults.py", b"\n# An edit.\n"):
-        plan = {step.name: step for step in _preview(pipeline)}
+        plan = {step.name: step for step in _plan(pipeline)}
 
     adults = plan["adults"]
     assert adults.would_run
@@ -2591,7 +2593,7 @@ def test_the_several_outputs_example_runs_with_dagger_run_local(tmp_path: Path) 
     assert summary == ["adults", "70"]
 
 
-def test_the_several_outputs_example_previews_every_step_before_its_first_run(
+def test_the_several_outputs_example_plans_every_step_before_its_first_run(
     tmp_path: Path,
 ) -> None:
     """'dagger inspect plan -c pipeline.py' on a fresh copy of tests/frontend/several_outputs_example exits 0 and lists population, split and summary as would-run in that order."""
@@ -2603,16 +2605,16 @@ def test_the_several_outputs_example_previews_every_step_before_its_first_run(
     assert _would_run(result) == _SPLIT_EXAMPLE_STEPS
 
 
-def test_preview_of_the_several_outputs_example_names_each_missing_output(
+def test_plan_of_the_several_outputs_example_names_each_missing_output(
     tmp_path: Path,
 ) -> None:
-    """With the copy's pipeline loaded by load_pipeline and frozen with a stable code identity on each step, after a successful _run() the removal of children.csv and adults.parquet makes _preview() report that split would run with "file 'children.csv'" and "file 'adults.parquet'" among its reasons."""
+    """With the copy's pipeline loaded by load_pipeline and frozen with a stable code identity on each step, after a successful _run() the removal of children.csv and adults.parquet makes _plan() report that split would run with "file 'children.csv'" and "file 'adults.parquet'" among its reasons."""
     pipeline = stable_snapshot(load_pipeline(str(_copy_several_outputs_example(tmp_path))))
     assert _run(pipeline) == dict.fromkeys(_SPLIT_EXAMPLE_STEPS, TaskOutcome.SUCCESS)
 
     for key in ("children.csv", "adults.parquet"):
         _example_product(tmp_path, key).unlink()
-    plan = {step.name: step for step in _preview(pipeline)}
+    plan = {step.name: step for step in _plan(pipeline)}
 
     split = plan["split"]
     assert split.would_run
@@ -2692,16 +2694,16 @@ def _readme_definition(directory: Path) -> Path:
     return path
 
 
-def test_the_readme_definition_loads_previews_and_runs_until_adults(tmp_path: Path) -> None:
-    """The README's pipeline definition, with its env set to this one, previews its four steps, and 'dagger run --local --until adults' writes adults.csv without the 0-14 row."""
+def test_the_readme_definition_loads_plans_and_runs_until_adults(tmp_path: Path) -> None:
+    """The README's pipeline definition, with its env set to this one, plans its four steps, and 'dagger run --local --until adults' writes adults.csv without the 0-14 row."""
     path = _readme_definition(tmp_path / "readme")
 
-    preview = _invoke("inspect plan", str(path))
+    plan = _invoke("inspect plan", str(path))
     run = _invoke("run", str(path), "--until", "adults")
 
-    assert preview.exit_code == 0, _describe(preview)
-    planned = [line.split()[1].rstrip(":") for line in preview.stdout.splitlines()[:4]]
-    assert planned == ["population", "adults", "sims/model", "report"], preview.stdout
+    assert plan.exit_code == 0, _describe(plan)
+    planned = [line.split()[1].rstrip(":") for line in plan.stdout.splitlines()[:4]]
+    assert planned == ["population", "adults", "sims/model", "report"], plan.stdout
     assert run.exit_code == 0, _describe(run)
     adults = (tmp_path / "readme" / "output" / "example" / "adults.csv").read_text()
     assert "0-14" not in adults and "15-64,55" in adults, adults
@@ -2833,12 +2835,12 @@ def test_a_definition_time_error_in_a_pipeline_method_points_at_the_modelers_lin
     assert _calls(tmp_path) == []
 
 
-def test_a_preview_of_a_pipeline_definition_does_not_import_jobmon(tmp_path: Path) -> None:
+def test_a_plan_of_a_pipeline_definition_does_not_import_jobmon(tmp_path: Path) -> None:
     """In a fresh interpreter, 'dagger inspect plan -c def.py' of a definition built with Pipeline exits 0 and leaves jobmon out of sys.modules."""
     path = _write_definition(tmp_path, _builder_definition(_FIRST_STEP))
 
     completed = subprocess.run(
-        [sys.executable, "-c", _HELP_AND_PREVIEW, str(path)],
+        [sys.executable, "-c", _HELP_AND_PLAN, str(path)],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -2868,7 +2870,7 @@ def test_the_pipeline_example_keeps_its_state_under_the_output_roots_dagger_dire
     assert not (tmp_path / "state").exists()
 
 
-def test_dagger_preview_run_and_force_of_a_definition_that_returns_its_pipeline_exit_zero(
+def test_dagger_plan_run_and_force_of_a_definition_that_returns_its_pipeline_exit_zero(
     tmp_path: Path,
 ) -> None:
     """For a definition that makes a Pipeline, adds two steps and returns it, 'dagger inspect plan' lists both steps as would-run, 'dagger run --local' runs both and exits 0, and 'dagger force --local first' runs 'first' again and exits 0."""
@@ -2879,10 +2881,10 @@ def test_dagger_preview_run_and_force_of_a_definition_that_returns_its_pipeline_
     path = _write_definition(tmp_path, _builder_definition(_FIRST_STEP, second))
     products = tmp_path / "out" / "run1"
 
-    previewed = _invoke("inspect plan", str(path))
+    planned = _invoke("inspect plan", str(path))
 
-    assert previewed.exit_code == 0, _describe(previewed)
-    assert _would_run(previewed) == ["first", "b"]
+    assert planned.exit_code == 0, _describe(planned)
+    assert _would_run(planned) == ["first", "b"]
     assert _calls(tmp_path) == []
 
     ran = _invoke("run", str(path))
@@ -3041,7 +3043,7 @@ def test_run_local_with_a_closed_stdout_exits_one_without_blaming_the_build(
     ), completed.stderr
 
 
-def test_preview_with_a_closed_stdout_exits_one_without_blaming_the_build(
+def test_plan_with_a_closed_stdout_exits_one_without_blaming_the_build(
     tmp_path: Path,
 ) -> None:
     """'dagger inspect plan -c <definition>' run in a subprocess whose stdout is a pipe with its read end closed exits with status 1, and its stderr contains neither 'The build exited' nor "Could not read or write the pipeline's state"."""
@@ -3164,7 +3166,7 @@ def test_run_exits_two_for_a_step_added_before_the_step_it_depends_on(tmp_path: 
     assert not (tmp_path / "a.txt").exists()
 
 
-def test_preview_exits_two_for_a_step_added_before_the_step_it_depends_on(
+def test_plan_exits_two_for_a_step_added_before_the_step_it_depends_on(
     tmp_path: Path,
 ) -> None:
     """'dagger inspect plan' on a definition that adds with add_task the hand-built command step 'consumer', which reads a.txt beside the definition, and then 'producer', which writes a.txt, exits 2; stderr has "Step 'consumer' depends on step 'producer', which comes after it; add step 'producer' before step 'consumer'." and stdout has no plan line."""
@@ -3174,10 +3176,10 @@ def test_preview_exits_two_for_a_step_added_before_the_step_it_depends_on(
 
     assert result.exit_code == 2, _describe(result)
     assert _OUT_OF_ORDER in result.stderr, result.stderr
-    assert not any(_PLAN_LINE.fullmatch(line) for line in _plan(result)), result.stdout
+    assert not any(_PLAN_LINE.fullmatch(line) for line in _plan_lines(result)), result.stdout
 
 
-def test_preview_prints_the_plan_in_definition_order(tmp_path: Path) -> None:
+def test_plan_prints_the_plan_in_definition_order(tmp_path: Path) -> None:
     """'dagger inspect plan' on a definition of the independent steps zeta, alpha, mike, bravo, yankee, charlie, xray, delta, added in that order, exits 0, prints its eight 'run <step>' lines in that order, and ends with the line '8 of 8 steps would run.' as its last line."""
     path = _write_definition(tmp_path, _EIGHT_INDEPENDENT)
 
@@ -3185,7 +3187,7 @@ def test_preview_prints_the_plan_in_definition_order(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, _describe(result)
     assert _would_run(result) == list(EIGHT), result.stdout
-    assert _plan(result)[-1] == "8 of 8 steps would run.", result.stdout
+    assert _plan_lines(result)[-1] == "8 of 8 steps would run.", result.stdout
 
 
 def test_run_prints_failed_steps_and_blocked_steps_in_definition_order(
@@ -3240,10 +3242,10 @@ def test_run_exits_two_for_an_output_that_leaves_the_run(tmp_path: Path) -> None
     assert not (tmp_path / "state").exists()
 
 
-# A preview writes nothing under the state root
+# A plan writes nothing under the state root
 
 
-def test_dagger_preview_of_a_pipeline_that_has_run_changes_no_state_file(
+def test_dagger_plan_of_a_pipeline_that_has_run_changes_no_state_file(
     tmp_path: Path,
 ) -> None:
     """'dagger run --local' of a definition, then 'dagger inspect plan' of it: every file under the pipeline's state root keeps its bytes and modification time."""
@@ -3544,16 +3546,16 @@ def test_show_of_an_unknown_step_exits_two_naming_the_valid_steps(tmp_path: Path
     assert result.stdout == "", result.stdout
 
 
-def test_show_of_a_definition_that_raises_exits_two_as_preview_does(tmp_path: Path) -> None:
+def test_show_of_a_definition_that_raises_exits_two_as_plan_does(tmp_path: Path) -> None:
     """For a definition whose pipeline function raises, 'dagger inspect steps' exits 2 with the same error output as 'dagger inspect plan' of that definition."""
     path = _write_definition(tmp_path, _RAISES["function"])
-    previewed = _invoke("inspect plan", str(path))
-    assert previewed.exit_code == 2, _describe(previewed)
+    planned = _invoke("inspect plan", str(path))
+    assert planned.exit_code == 2, _describe(planned)
 
     result = _invoke("inspect steps", str(path))
 
     assert result.exit_code == 2, _describe(result)
-    assert result.stderr == previewed.stderr
+    assert result.stderr == planned.stderr
 
 
 def test_show_writes_nothing(tmp_path: Path) -> None:
@@ -3583,7 +3585,7 @@ _USER_GUIDE = Path(__file__).parents[2] / "docs" / "source" / "user_guide"
 """The folder of the docs' user guide pages."""
 
 _DOCS_PAGE = _USER_GUIDE / "inspecting.rst"
-"""The docs page on preview, show and graph, which shows the samples of show and graph."""
+"""The docs page on plan, show and graph, which shows the samples of show and graph."""
 
 _DOCS_ROOT = "/home/user/model"
 """The folder the docs page shows the example's paths under."""
@@ -3884,7 +3886,7 @@ def test_graph_of_a_definition_that_raises_exits_two_as_show_does(tmp_path: Path
     assert not target.exists()
 
 
-# show and graph refuse what preview refuses (MIC-7818, MIC-7765)
+# show and graph refuse what plan refuses (MIC-7818, MIC-7765)
 
 _NAMED_CYCLE = _CYCLE.replace('("a", y, x)', '("cycle_alpha", y, x)').replace(
     '("b", x, y)', '("cycle_bravo", x, y)'
@@ -3896,7 +3898,7 @@ _CYCLE_ERROR = "Error: The DAG contains cycles"
 """How standard error starts when a command reports pytask's description of a cycle."""
 
 
-def test_show_of_a_step_added_before_its_producer_exits_two_with_previews_message(
+def test_show_of_a_step_added_before_its_producer_exits_two_with_plans_message(
     tmp_path: Path,
 ) -> None:
     """'dagger inspect steps' on a definition that adds a step before a step it depends on (with add_task) exits 2 with the same order message as 'dagger inspect plan' on it, prints no step block, and writes nothing."""
@@ -3909,9 +3911,9 @@ def test_show_of_a_step_added_before_its_producer_exits_two_with_previews_messag
     assert _OUT_OF_ORDER in result.stderr, result.stderr
     assert result.stdout == "", result.stdout
     assert changed_files(before, _without_bytecode(snapshot_files(tmp_path))) == []
-    previewed = _invoke("inspect plan", str(path))
-    assert previewed.exit_code == 2, _describe(previewed)
-    assert result.stderr == previewed.stderr
+    planned = _invoke("inspect plan", str(path))
+    assert planned.exit_code == 2, _describe(planned)
+    assert result.stderr == planned.stderr
 
 
 def test_show_of_a_cycle_exits_two_with_the_cycle(tmp_path: Path) -> None:
@@ -4052,18 +4054,18 @@ def pipeline():
 a name that the backend cannot convert."""
 
 
-def test_show_reports_an_order_error_before_a_cycle_as_preview_does(tmp_path: Path) -> None:
+def test_show_reports_an_order_error_before_a_cycle_as_plan_does(tmp_path: Path) -> None:
     """'dagger inspect steps' on a definition with both a step added before its producer and a two-step cycle exits 2 with the order message, and its standard error is the same as 'dagger inspect plan' gives on it."""
     path = _write_definition(tmp_path, _ORDER_AND_CYCLE)
 
     shown = _invoke("inspect steps", str(path))
-    previewed = _invoke("inspect plan", str(path))
+    planned = _invoke("inspect plan", str(path))
 
     assert shown.exit_code == 2, _describe(shown)
     assert _OUT_OF_ORDER in shown.stderr, shown.stderr
     assert shown.stdout == "", shown.stdout
-    assert previewed.exit_code == 2, _describe(previewed)
-    assert shown.stderr == previewed.stderr
+    assert planned.exit_code == 2, _describe(planned)
+    assert shown.stderr == planned.stderr
 
 
 def test_show_of_an_unknown_step_of_an_out_of_order_definition_names_the_step(
@@ -4131,18 +4133,18 @@ def test_show_of_a_definition_pytask_cannot_graph_prints_its_steps(tmp_path: Pat
     assert any(line.endswith("unsigned_value") for line in inputs), result.stdout
 
 
-def test_show_of_a_task_the_backend_cannot_convert_exits_two_as_preview_does(
+def test_show_of_a_task_the_backend_cannot_convert_exits_two_as_plan_does(
     tmp_path: Path,
 ) -> None:
     """'dagger inspect steps' on a definition whose hand-built step has an output named 'return' exits 2 with the backend's "Step 'returns': ..." message, with the same standard error as 'dagger inspect plan', and prints no step block."""
     path = _write_definition(tmp_path, _RETURN_OUTPUT)
 
     shown = _invoke("inspect steps", str(path))
-    previewed = _invoke("inspect plan", str(path))
+    planned = _invoke("inspect plan", str(path))
 
     assert shown.exit_code == 2, _describe(shown)
     assert re.search(r"Step 'returns': .*return", shown.stderr), shown.stderr
     assert "Traceback" not in shown.stderr, shown.stderr
     assert shown.stdout == "", shown.stdout
-    assert previewed.exit_code == 2, _describe(previewed)
-    assert shown.stderr == previewed.stderr
+    assert planned.exit_code == 2, _describe(planned)
+    assert shown.stderr == planned.stderr

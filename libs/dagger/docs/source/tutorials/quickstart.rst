@@ -4,7 +4,7 @@
 Quickstart
 ==========
 
-This tutorial writes a pipeline definition with three steps, previews it, runs it on your
+This tutorial writes a pipeline definition with three steps, plans it, runs it on your
 own machine, and looks at what the run wrote. It needs no cluster. The library's tests run
 each command on this page, on a copy of the same file.
 
@@ -38,8 +38,8 @@ the ``population`` step writes, so ``dagger`` runs ``population`` first. When a 
 its function gets the path of each input file as the argument that ``inputs`` names, and
 ``dagger`` saves the table that the function returns.
 
-Preview the run
----------------
+Plan the run
+------------
 
 Run each command from the folder that holds ``pipeline.py``. ``dagger inspect plan`` shows
 which steps a run would execute, and why. It runs no step:

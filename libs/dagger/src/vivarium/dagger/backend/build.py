@@ -393,7 +393,7 @@ def check_task_order(tasks: Iterable[Task]) -> None:
     built in memory; nothing is written and pytask is not started. The commands that read
     a definition without building it, ``dagger inspect steps`` and
     ``dagger inspect graph``, call this so
-    that they refuse what a preview refuses.
+    that they refuse what a plan refuses.
 
     Parameters
     ----------

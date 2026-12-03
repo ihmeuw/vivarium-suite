@@ -13,7 +13,7 @@ from pytask import PathNode, TaskOutcome
 from tests.backend.test_wiring import _Code
 from tests.frontend.location_inputs_example import pipeline
 from vivarium.dagger.backend.build import build, outcomes
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.frontend.execution import run
@@ -470,9 +470,9 @@ def test_out_of_date_after_redelivery_follows_the_file_contents(tmp_path: Path) 
     assert outcomes(build([task], state)) == {task.name: TaskOutcome.SUCCESS}
 
     path.write_bytes(path.read_bytes())
-    [resaved] = preview([task], state)
+    [resaved] = plan([task], state)
     path.write_text(path.read_text().replace("0.5", "0.6"))
-    [changed] = preview([task], state)
+    [changed] = plan([task], state)
 
     assert not resaved.would_run
     assert changed.would_run

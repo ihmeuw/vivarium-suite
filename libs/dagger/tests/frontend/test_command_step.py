@@ -22,10 +22,10 @@ from vivarium.dagger.backend.build import run_command
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.cli import dagger
-from vivarium.dagger.frontend import PipelineError, StepFailed, preview, run
+from vivarium.dagger.frontend import PipelineError, StepFailed, plan, run
 from vivarium.dagger.frontend.builder import Pipeline, _PipelineSnapshot, freeze
 from vivarium.dagger.frontend.command_step import command_step
-from vivarium.dagger.frontend.execution import _preview, _run
+from vivarium.dagger.frontend.execution import _plan, _run
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.harness import Perturbed, with_stable_code_id
 
@@ -298,7 +298,7 @@ def _copy_pipeline(tmp_path: Path, command: str) -> Pipeline:
 
 
 def _keyed_copy(tmp_path: Path, command: str) -> _PipelineSnapshot:
-    """Return the step of :func:`_copy_pipeline` added with the step method, frozen with a stable code identity, so a preview names its files by key."""
+    """Return the step of :func:`_copy_pipeline` added with the step method, frozen with a stable code identity, so a plan names its files by key."""
     source = tmp_path / "supplied" / "source.txt"
     if not source.exists():
         source.parent.mkdir(parents=True)
@@ -1176,7 +1176,7 @@ def test_a_command_that_writes_no_declared_output_fails_the_step_naming_it(
     assert not product.exists()
 
 
-# Preview and skipping
+# Plan and skipping
 
 
 def test_a_second_build_of_an_unchanged_command_step_is_skipped(tmp_path: Path) -> None:
@@ -1189,26 +1189,26 @@ def test_a_second_build_of_an_unchanged_command_step_is_skipped(tmp_path: Path) 
     assert result == {"copy": TaskOutcome.SKIP_UNCHANGED}
 
 
-def test_a_changed_command_makes_preview_report_the_command_of_the_step(
+def test_a_changed_command_makes_plan_report_the_command_of_the_step(
     tmp_path: Path,
 ) -> None:
-    """With a stable code identity, after a successful run a changed command text makes preview() report that the step would run with "command of '<step>'" among its reasons."""
+    """With a stable code identity, after a successful run a changed command text makes plan() report that the step would run with "command of '<step>'" among its reasons."""
     command = "cp {source} {target}"
     assert run(_copy_pipeline(tmp_path, command)) == {"copy": TaskOutcome.SUCCESS}
 
-    [step] = preview(_copy_pipeline(tmp_path, "cp -p {source} {target}"))
+    [step] = plan(_copy_pipeline(tmp_path, "cp -p {source} {target}"))
 
     assert step.would_run
     assert "command of 'copy'" in [reason.node for reason in step.reasons], step.reasons
 
 
-def test_a_changed_input_file_makes_preview_report_the_input_file(tmp_path: Path) -> None:
-    """With a stable code identity, after a successful run a changed root input file makes preview() report that the step would run with "file '<key>'" among its reasons."""
+def test_a_changed_input_file_makes_plan_report_the_input_file(tmp_path: Path) -> None:
+    """With a stable code identity, after a successful run a changed root input file makes plan() report that the step would run with "file '<key>'" among its reasons."""
     command = "cp {source} {target}"
     assert _run(_keyed_copy(tmp_path, command)) == {"copy": TaskOutcome.SUCCESS}
 
     with Perturbed(tmp_path / "supplied" / "source.txt", b"2\n"):
-        [step] = _preview(_keyed_copy(tmp_path, command))
+        [step] = _plan(_keyed_copy(tmp_path, command))
 
     assert step.would_run
     nodes = [reason.node for reason in step.reasons]
