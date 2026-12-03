@@ -38,15 +38,32 @@ interactive = [
 ]
 lint = ["vivarium-dependencies[lint]"]
 # Every extra that installs from public PyPI alone. cluster and data need the IHME
-# artifactory, so `make build-env artifactory_access=no` installs this instead of dev.
+# artifactory.
 public = ["{{cookiecutter.package_name}}[test,interactive,lint]"]
 dev = ["{{cookiecutter.package_name}}[public,cluster,data]"]
+
+[dependency-groups]
+# uv installs the dev group by default, so a bare `uv sync` (and `make build-env`)
+# installs the dev extra. `make build-env extras=<names>` installs other extras.
+dev = ["{{cookiecutter.package_name}}[dev]"]
 
 [project.urls]
 Homepage = "{{cookiecutter.package_url}}"
 
 [project.scripts]
 make_artifacts = "{{cookiecutter.package_name}}.tools.cli:make_artifacts"
+
+[tool.uv]
+# Keep in step with UV_VERSION in vivarium-build-utils and in the Makefile.
+required-version = "==0.13.6"
+# Consider every version on both indexes. The artifactory holds stale copies of some
+# public packages (vivarium-cluster-tools 1.0.x), and uv's default first-index
+# strategy would take only those.
+index-strategy = "unsafe-best-match"
+
+[[tool.uv.index]]
+name = "ihme-artifactory"
+url = "https://artifactory.ihme.washington.edu/artifactory/api/pypi/pypi-shared/simple/"
 
 [tool.setuptools.packages.find]
 where = ["src"]

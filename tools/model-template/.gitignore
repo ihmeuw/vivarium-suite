@@ -74,6 +74,8 @@ target/
 
 # pyenv
 .python-version
+# ...but a generated repository commits its .python-version, which uv reads.
+!{{cookiecutter.package_name}}/.python-version
 
 # celery beat schedule file
 celerybeat-schedule
