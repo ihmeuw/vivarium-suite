@@ -26,38 +26,7 @@ def with_sim_verbosity(func: CLIFunction) -> CLIFunction:
             "worker logs include INFO and above."
         ),
     )(func)
-    func = click.option(
-        "--sim-verbosity",
-        "sim_verbosity_deprecated",
-        type=click.Choice(["0", "1", "2"]),
-        default=None,
-        hidden=True,
-        help="Deprecated. Use -s instead.",
-    )(func)
     return func
-
-
-def resolve_sim_verbosity(sim_verbosity: bool, sim_verbosity_deprecated: str | None) -> int:
-    """Resolve per-simulation verbosity from the new ``-s`` flag and the
-    deprecated ``--sim-verbosity`` value option.
-
-    Returns the resolved verbosity level and emits a deprecation warning if the
-    old value form was used. Raises a click.UsageError if verbosity is supplied
-    both as ``-s`` and via the deprecated ``--sim-verbosity`` option.
-    """
-    if sim_verbosity_deprecated is not None:
-        if sim_verbosity:
-            raise click.UsageError(
-                "Per-simulation verbosity was provided both as '-s' and via "
-                "the deprecated '--sim-verbosity' option. Use only '-s'."
-            )
-        warnings.warn(
-            "The '--sim-verbosity' option is deprecated; use '-s' instead.",
-            FutureWarning,
-            stacklevel=2,
-        )
-        return int(sim_verbosity_deprecated)
-    return int(sim_verbosity)
 
 
 class MinutesOrNone(click.ParamType[float | None]):
