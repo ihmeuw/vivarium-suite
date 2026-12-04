@@ -33,8 +33,13 @@ Kernelspecs installed for the user or the system, and the kernel and language na
 notebook's metadata, are not used. The declared environment therefore needs ``papermill``
 and ``ipykernel`` installed; the pipeline's own environment needs neither.
 
+The command makes the temporary kernelspec's directory with ``mktemp -d``, in
+``$TMPDIR``, and removes it when the step's shell exits, also after Ctrl-C, SIGTERM or
+SIGHUP. The directory is left behind when the shell is stopped by SIGKILL. It is small
+and safe to delete; a later run neither uses nor removes it.
+
 The command, including every parameter value and path, is hashed with the step, so a
-changed parameter marks the step stale. Code identity defaults to always-stale, as for
+changed parameter marks the step out of date. Code identity defaults to always out of date, as for
 :func:`~vivarium.dagger.frontend.python_step.python_step`, so in this cut a notebook
 step re-runs on every build.
 """
@@ -46,6 +51,7 @@ import keyword
 import numbers
 import shlex
 import subprocess
+import sys
 import warnings
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -96,7 +102,7 @@ def notebook_step(
     *,
     executed: FileKey,
     registry: FileRegistry,
-    env: str,
+    env: str | None = None,
     inputs: Mapping[str, FileKey] | None = None,
     outputs: Mapping[str, FileKey] | None = None,
     parameters: Mapping[str, NotebookParameter] | None = None,
@@ -115,12 +121,12 @@ def notebook_step(
         The file key for the executed notebook, which must end in ``.ipynb``.
         Registered with ``registry`` as an output.
     registry
-        The producer/consumer registry that resolves keys to shared nodes.
+        The producer/consumer registry that resolves file keys to nodes.
     env
         The environment the notebook runs in: a conda env or venv name, or a path to its
         prefix. It must have ``papermill`` and ``ipykernel`` installed. Resolved when the
-        pipeline is built or previewed, not here. Pass ``sys.prefix`` to run the notebook
-        in the pipeline's own environment.
+        pipeline is built or planned, not here. ``None`` is the pipeline's own
+        environment, ``sys.prefix``.
     inputs
         Maps notebook parameter names to the file keys the registry resolves to the
         producing step's node (or a declared root input). Each input's resolved path
@@ -145,7 +151,7 @@ def notebook_step(
     Returns
     -------
         One :class:`~vivarium.dagger.backend.task.Task` whose ``run`` is the papermill
-        command, whose ``env`` is ``env``, whose inputs are the source notebook's file node
+        command, whose ``env`` is ``env`` or, for ``None``, ``sys.prefix``, whose inputs are the source notebook's file node
         and each input's resolved node (the producing step's own node for a produced key,
         or a node at the file's path for a root input), and whose outputs are the
         registry's nodes for ``executed`` and for each ``outputs`` key. Its inputs and
@@ -157,13 +163,18 @@ def notebook_step(
     ------
     vivarium.dagger.backend.wiring.WiringError
         If an input key resolves to no producer and no root input, or ``executed`` or an
-        ``outputs`` key is a declared root input or resolves to the path of a different
-        key that is already registered (another step's output) or of a root input. The
+        ``outputs`` key is a declared root input, resolves to a path that is not
+        strictly inside the run's output directory, resolves to a declared root input's
+        path or a folder that holds one (with the messages of
+        :meth:`~vivarium.dagger.backend.wiring.FileRegistry.check_not_root_input`),
+        resolves to the path of another step's output, or resolves to a path inside
+        another step's output or one that contains it. The
         message starts with ``Step '<name>':``, followed by the registry's message, which
-        names the file key. The same key claimed by two steps is left for the build
+        names the file key. Every key is checked before any is registered, so a refused
+        step registers nothing. The same key claimed by two steps is left for the build
         to reject.
     ValueError
-        If ``name`` or ``env`` is empty; a parameter name in ``inputs``, ``outputs`` or
+        If ``name`` is empty or ``env`` is an empty string; a parameter name in ``inputs``, ``outputs`` or
         ``parameters`` is not a valid Python identifier, is a keyword, appears in more
         than one of the three, or is reserved (``__notebook__``, ``__executed__``,
         ``__output__``, ``__code_id__``, ``__command__``); a parameter value is not a
@@ -172,9 +183,12 @@ def notebook_step(
         does not end in ``.ipynb`` or does not exist; ``executed`` does not end in
         ``.ipynb``; or two of ``notebook``, ``executed`` and the ``outputs`` keys resolve
         to one path, as when an ``outputs`` key equals ``executed`` or is given twice (the
-        message names both).
+        message names both); or the path of ``executed`` or an ``outputs`` key is inside
+        the path of another of them (the message names both and says one output cannot
+        hold another).
         Except for an empty ``name``, each of these messages starts with
-        ``Step '<name>':``.
+        ``Step '<name>':``. An empty ``name`` gives ``notebook_step: name must be a
+        non-empty string, got ''.``
         When ``inputs``, ``outputs`` and ``parameters`` hold at least one name between
         them, also if ``notebook`` cannot be read as an nbformat 4 notebook, has no cell
         tagged ``parameters``, or its first cell tagged ``parameters`` is not a code cell,
@@ -187,9 +201,15 @@ def notebook_step(
     """
     task_name = executed if name is None else name
     if not task_name:
-        raise ValueError(f"Task name must be a non-empty string, got {task_name!r}.")
+        raise ValueError(
+            f"notebook_step: name must be a non-empty string, got {task_name!r}."
+        )
+    if env is None:
+        env = sys.prefix
     if not env:
-        raise ValueError(f"Step {task_name!r}: env must be a non-empty string, got {env!r}.")
+        raise ValueError(
+            f"Step {task_name!r}: env must be a non-empty string or None, got {env!r}."
+        )
     input_keys: dict[str, FileKey] = dict(inputs or {})
     output_keys: dict[str, FileKey] = dict(outputs or {})
     scalars: dict[str, NotebookParameter] = dict(parameters or {})
@@ -209,6 +229,9 @@ def notebook_step(
         dependencies = {
             param: registry.resolve_input(key) for param, key in input_keys.items()
         }
+        for key in (executed, *output_keys.values()):
+            registry.check_output(key)
+        _check_nested_outputs(task_name, _output_labels(executed, output_keys, registry))
         executed_node = registry.register_output(executed)
         nodes = {param: registry.register_output(key) for param, key in output_keys.items()}
     except WiringError as error:
@@ -224,7 +247,7 @@ def notebook_step(
         values,
     )
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=command,
@@ -415,18 +438,41 @@ def _check_collisions(
 ) -> None:
     """Reject two of the source, the executed notebook and the outputs at one path."""
     claimed = {source: f"source notebook {str(source)!r}"}
-    outputs = {f"executed key {executed!r}": executed}
-    outputs.update(
-        (f"output {param!r} (key {key!r})", key) for param, key in output_keys.items()
-    )
-    for label, key in outputs.items():
-        path = registry.path_for(key)
+    for label, path in _output_labels(executed, output_keys, registry).items():
         if path in claimed:
             raise ValueError(
                 f"Step {task_name!r}: {claimed[path]} and {label} resolve to one path "
                 f"{str(path)!r}; each output must be written to its own path."
             )
         claimed[path] = label
+
+
+def _output_labels(
+    executed: FileKey, output_keys: Mapping[str, FileKey], registry: FileRegistry
+) -> dict[str, Path]:
+    """Return the path of the executed notebook and of each output, keyed by its label."""
+    labels = {f"executed key {executed!r}": registry.path_for(executed)}
+    labels.update(
+        (_output_label(param, key), registry.path_for(key))
+        for param, key in output_keys.items()
+    )
+    return labels
+
+
+def _output_label(name: str, key: FileKey) -> str:
+    """Return how a message names a step's output ``name`` and its ``key``."""
+    return f"output {name!r} (key {key!r})"
+
+
+def _check_nested_outputs(task_name: str, outputs: Mapping[str, Path]) -> None:
+    """Reject one of a step's outputs, keyed by label, whose path is inside another's."""
+    for inner_label, inner in outputs.items():
+        for outer_label, outer in outputs.items():
+            if outer in inner.parents:
+                raise ValueError(
+                    f"Step {task_name!r}: {inner_label} at {str(inner)!r} is inside "
+                    f"{outer_label} at {str(outer)!r}; one output cannot hold another."
+                )
 
 
 def _check_parameters_cell(

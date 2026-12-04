@@ -19,7 +19,7 @@ from vivarium.dagger.backend.build import (
     run_command_with_bin_path,
 )
 from vivarium.dagger.backend.nodes import file_node
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.backend.task import Task
 
 _TOOL = "vivarium_dagger_env_probe"
@@ -208,6 +208,18 @@ def test_run_command_with_bin_path_raises_on_a_nonzero_exit(tmp_path: Path) -> N
         assert info.value.returncode == 3
 
 
+def test_run_command_with_bin_path_runs_bash_with_pipefail(tmp_path: Path) -> None:
+    """With and without an env, a pipe whose left side fails raises CalledProcessError, and bash syntax runs."""
+    marker = tmp_path / "bash_ran"
+    for bin_path in (None, str(_make_tool_dir(tmp_path / "bin"))):
+        with pytest.raises(subprocess.CalledProcessError) as info:
+            run_command_with_bin_path("false | true", bin_path)
+        assert info.value.returncode == 1
+        marker.unlink(missing_ok=True)
+        run_command_with_bin_path(f"[[ -d {tmp_path} ]] && touch {marker}", bin_path)
+        assert marker.exists()
+
+
 def test_run_command_with_bin_path_does_not_require_bin_python(tmp_path: Path) -> None:
     """A bin directory holding a tool but no python, as in an R-only env, runs the tool; no env check is made."""
     bin_dir, log = _make_tool_dir(tmp_path / "r_env" / "bin"), tmp_path / "log"
@@ -276,18 +288,18 @@ def test_build_rejects_unresolved_envs_before_any_task_runs(tmp_path: Path) -> N
     assert not (root / "pytask.lock").exists()
 
 
-def test_preview_rejects_unresolved_envs(tmp_path: Path) -> None:
-    """preview() raises the same ValueError for an unresolved env."""
+def test_plan_rejects_unresolved_envs(tmp_path: Path) -> None:
+    """plan() raises the same ValueError for an unresolved env."""
     missing, product = str(tmp_path / "missing"), tmp_path / "product.txt"
     tasks = [_command_task("alpha", f"touch {product}", missing, product)]
 
     with pytest.raises(ValueError) as built:
         build(tasks, tmp_path / "state")
-    with pytest.raises(ValueError) as previewed:
-        preview(tasks, tmp_path / "state")
+    with pytest.raises(ValueError) as planned:
+        plan(tasks, tmp_path / "state")
 
-    assert missing in str(previewed.value)
-    assert str(previewed.value) == str(built.value)
+    assert missing in str(planned.value)
+    assert str(planned.value) == str(built.value)
 
 
 def test_build_resolves_each_distinct_env_once(

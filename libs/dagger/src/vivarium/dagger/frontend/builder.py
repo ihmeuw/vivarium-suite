@@ -17,23 +17,36 @@ ends with ``return p``::
 Each step method calls the step function of the same name, such as
 :func:`~vivarium.dagger.frontend.python_step.python_step`, with the pipeline's registry,
 so a step added through the pipeline is the same task, with the same checks and
-messages, as one compiled against the registry by hand. The pipeline also refuses a step
+messages, as one compiled against the registry by hand, except that a missing or empty
+name is reported under the step method's own name. The pipeline also refuses a step
 whose name, or one of whose outputs, another step in the pipeline already has, when the
-step is added; when both apply, the error names the output. A step that reads a
-file must still be added after the step that produces it. :meth:`Pipeline.add_task` is
+step is added; when both apply, the error names the output. :meth:`Pipeline.add_task` is
 the lower layer: it adds a task that was compiled with a step function directly or built
 by hand.
 
+A step must be added after the steps it depends on. A step method refuses, when the step
+is added, an input key that is neither a root input nor an output of a step already
+added. Every other dependency, such as a notebook step's source notebook or an input of
+a task added with :meth:`Pipeline.add_task`, is checked when the pipeline is built, not
+when the step is added: :func:`~vivarium.dagger.frontend.execution.run`,
+:func:`~vivarium.dagger.frontend.execution.plan` and the ``dagger`` command refuse a
+pipeline in which a step depends on a step added after it, before any step runs.
+
 A pipeline can still change after it is made, so
 :func:`~vivarium.dagger.frontend.execution.run`,
-:func:`~vivarium.dagger.frontend.execution.preview` and the ``dagger`` command first
+:func:`~vivarium.dagger.frontend.execution.plan` and the ``dagger`` command first
 freeze it into a private snapshot of the steps added so far, and read only that
 snapshot. A step added after a run has started is in the next run, not that one.
 
 By default the pipeline keeps its pytask state in ``<output root>/.dagger/<run name>``,
-outside the run's output directory ``<output root>/<run name>``. Two pipelines with
-different run names under one output root therefore write their outputs to different
-directories and keep separate state, so they do not share a lock.
+outside the run's output directory ``<output root>/<run name>``. Two pipelines under one
+output root whose run names name different directories, neither inside the other, keep
+separate state, so they do not share a lock, and write their outputs to different
+directories. The pipeline refuses a run directory that a symbolic link puts outside the
+output root or inside ``.dagger``, but it does not compare one run's directory with
+another's. So it does not check nested run names, such as ``a`` and ``a/b``, different
+spellings of one directory, such as ``run1`` and ``./run1``, or a symbolic link that
+makes one run's output directory the other's, or a directory inside it.
 """
 
 import os
@@ -47,6 +60,7 @@ from pytask import PathNode
 
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
+from vivarium.dagger.frontend.command_step import _step_name
 from vivarium.dagger.frontend.command_step import command_step as compile_command_step
 from vivarium.dagger.frontend.notebook_step import NotebookParameter
 from vivarium.dagger.frontend.notebook_step import notebook_step as compile_notebook_step
@@ -63,10 +77,10 @@ STATE_DIR = ".dagger"
 
 
 class Pipeline:
-    """Collect the steps of one run, to run or preview them as a pipeline.
+    """Collect the steps of one run, to run or plan them as a pipeline.
 
     Pass the pipeline to :func:`~vivarium.dagger.frontend.execution.run` or
-    :func:`~vivarium.dagger.frontend.execution.preview`, or return it from a pipeline
+    :func:`~vivarium.dagger.frontend.execution.plan`, or return it from a pipeline
     definition for the ``dagger`` command.
 
     Parameters
@@ -102,13 +116,24 @@ class Pipeline:
     ValueError
         If ``run_name`` is an absolute path, even one inside the output root, since the
         default state directory is built from the run name; if the run's output
-        directory, ``<output root>/<run name>`` with ``.`` and ``..`` collapsed
-        (symlinks are not followed), is not strictly inside the output root (as for an
-        empty run name, ``.`` or ``..``), or is :data:`STATE_DIR` or a directory inside
-        it (as for the run name ``.dagger``), since the run's outputs would then share
-        a directory with the state of every run; or if ``state`` is a relative path,
-        which would move the run's state with the current directory. The message names
-        the run name or the state path.
+        directory, ``<output root>/<run name>``, is not strictly inside the output root
+        (as for an empty run name, ``.`` or ``..``), or is :data:`STATE_DIR` or a
+        directory inside it (as for the run name ``.dagger``), since the run's outputs
+        would then share a directory with the state of every run; or if ``state`` is a
+        relative path, which would move the run's state with the current directory. The
+        output directory is checked twice: first with ``.`` and ``..`` collapsed, and
+        then with symbolic links followed as the operating system follows them, against
+        the output root and against :data:`STATE_DIR` with its own links followed. So a
+        run directory that links to a directory inside the output root is accepted, also
+        when that directory does not exist yet, and one that links outside the output
+        root, to the output root itself, or to :data:`STATE_DIR` or into it is refused.
+        The message names the run name or the state path. A message from the check with
+        symbolic links followed also names the run's output directory as the run name
+        gives it, and the directory that it is with symbolic links followed. The
+        pipeline does not check a link from one run's output directory to another's, or
+        a :data:`STATE_DIR` that is a link to a directory inside a run's output
+        directory. A :data:`STATE_DIR` that is a link to the run's output directory
+        itself is refused.
     TypeError
         If ``resources`` is not a mapping.
     """
@@ -147,6 +172,8 @@ class Pipeline:
         # Outputs of steps added with add_task, by resolved path: the registry does not
         # know their keys.
         self._task_outputs: dict[Path, str] = {}
+        # Which method added each step, by step name, for 'dagger inspect steps'.
+        self._kinds: dict[str, str] = {}
 
     @property
     def output_root(self) -> Path:
@@ -199,7 +226,7 @@ class Pipeline:
             The file key of the step's output, or a mapping of output names to file
             keys; with a mapping, ``target`` returns a dict with exactly those names.
             Each key's suffix, ``.parquet`` or ``.csv``, names the format its DataFrame
-            is saved in.
+            is saved in. A ``.csv`` file does not keep the DataFrame's index.
         resources
             Compute resources for this step in a run through Jobmon, such as
             ``{"memory": 16, "runtime": 7200}``. They override the pipeline's
@@ -214,6 +241,10 @@ class Pipeline:
         ValueError
             If the step's name is the name of a step already added; the message starts
             with ``Step '<name>':`` and says to give each step a different ``name=``.
+            If ``name`` is empty, the message is ``add_python_step: name must be a
+            non-empty string, got ''.`` With no ``name``, an empty ``outputs`` and an
+            ``outputs`` mapping with more than one entry each raise a message that starts
+            with ``add_python_step:``.
             Also for each case in which
             :func:`~vivarium.dagger.frontend.python_step.python_step` raises it.
         vivarium.dagger.backend.wiring.WiringError
@@ -226,11 +257,11 @@ class Pipeline:
             an input key that no step already added produces and that is not a root
             input.
         """
-        keys = list(outputs.values()) if isinstance(outputs, Mapping) else [outputs]
-        # With no name and other than one output, python_step has no default name and
-        # raises before registering anything, so it reports the step.
-        default = keys[0] if len(keys) == 1 else None
-        self._check_new(default if name is None else name, keys)
+        named: Mapping[str, FileKey] = (
+            outputs if isinstance(outputs, Mapping) else {"outputs": outputs}
+        )
+        keys = list(named.values())
+        self._check_new(_step_name(named, name, "add_python_step"), keys)
         task = compile_python_step(
             target,
             inputs=inputs,
@@ -239,14 +270,14 @@ class Pipeline:
             resources=resources,
             name=name,
         )
-        self._add(task, keys)
+        self._add(task, keys, "python")
 
     def add_notebook_step(
         self,
         notebook: Path | str,
         *,
         executed: FileKey,
-        env: str,
+        env: str | None = None,
         inputs: Mapping[str, FileKey] | None = None,
         outputs: Mapping[str, FileKey] | None = None,
         parameters: Mapping[str, NotebookParameter] | None = None,
@@ -274,7 +305,8 @@ class Pipeline:
             output of the step.
         env
             The environment the notebook runs in: a conda env or venv name, or a path to
-            its prefix. It must have ``papermill`` and ``ipykernel`` installed.
+            its prefix. It must have ``papermill`` and ``ipykernel`` installed. ``None``
+            is the pipeline's own environment.
         inputs
             Maps notebook parameter names to the file keys of outputs of steps
             already added, or of root inputs. Each reaches the notebook as its path, as
@@ -296,6 +328,8 @@ class Pipeline:
         ValueError
             If the step's name is the name of a step already added; the message starts
             with ``Step '<name>':`` and says to give each step a different ``name=``.
+            If ``name`` is empty, the message is ``add_notebook_step: name must be a
+            non-empty string, got ''.``
             Also for each case in which
             :func:`~vivarium.dagger.frontend.notebook_step.notebook_step` raises it.
         vivarium.dagger.backend.wiring.WiringError
@@ -307,7 +341,7 @@ class Pipeline:
             :func:`~vivarium.dagger.frontend.notebook_step.notebook_step` raises it.
         """
         keys = [executed, *(outputs or {}).values()]
-        self._check_new(executed if name is None else name, keys)
+        self._check_new(_step_name({"executed": executed}, name, "add_notebook_step"), keys)
         task = compile_notebook_step(
             notebook,
             executed=executed,
@@ -319,7 +353,7 @@ class Pipeline:
             resources=resources,
             name=name,
         )
-        self._add(task, keys)
+        self._add(task, keys, "notebook")
 
     def add_command_step(
         self,
@@ -331,7 +365,7 @@ class Pipeline:
         resources: dict[str, Any] | None = None,
         name: str | None = None,
     ) -> None:
-        """Add a step that runs the shell ``command`` under ``/bin/sh``.
+        """Add a step that runs the shell ``command`` under bash with ``pipefail``.
 
         The step is compiled by
         :func:`~vivarium.dagger.frontend.command_step.command_step` with the pipeline's
@@ -368,6 +402,10 @@ class Pipeline:
         ValueError
             If the step's name is the name of a step already added; the message starts
             with ``Step '<name>':`` and says to give each step a different ``name=``.
+            If ``name`` is empty, the message is ``add_command_step: name must be a
+            non-empty string, got ''.`` With no ``name``, an empty ``outputs`` and an
+            ``outputs`` mapping with more than one entry each raise a message that starts
+            with ``add_command_step:``.
             Also for each case in which
             :func:`~vivarium.dagger.frontend.command_step.command_step` raises it.
         vivarium.dagger.backend.wiring.WiringError
@@ -379,10 +417,7 @@ class Pipeline:
             :func:`~vivarium.dagger.frontend.command_step.command_step` raises it.
         """
         keys = list(outputs.values())
-        # With no name and other than one output, command_step has no default name and
-        # raises before registering anything, so it reports the step.
-        default = keys[0] if len(keys) == 1 else None
-        self._check_new(default if name is None else name, keys)
+        self._check_new(_step_name(outputs, name, "add_command_step"), keys)
         task = compile_command_step(
             command,
             outputs=outputs,
@@ -392,7 +427,7 @@ class Pipeline:
             resources=resources,
             name=name,
         )
-        self._add(task, keys)
+        self._add(task, keys, "command")
 
     def add_simulation_step(
         self,
@@ -400,8 +435,8 @@ class Pipeline:
         spec: Path | str,
         branches: Path | str,
         outputs: FileKey,
-        env: str,
         options: Mapping[str, str | int | float | bool],
+        env: str | None = None,
         artifact: FileKey | None = None,
         resources: dict[str, Any] | None = None,
         name: str | None = None,
@@ -428,7 +463,7 @@ class Pipeline:
         env
             The environment psimulate runs in: a conda env or venv name, or a path to
             its prefix. It must have ``vivarium-psimulate`` installed with its
-            ``cluster`` extra.
+            ``cluster`` extra. ``None`` is the pipeline's own environment.
         options
             The options of ``psimulate run``, keyed by long option name with ``_`` for
             ``-``, such as ``peak_memory``. ``project`` is required.
@@ -447,6 +482,8 @@ class Pipeline:
         ValueError
             If the step's name is the name of a step already added; the message starts
             with ``Step '<name>':`` and says to give each step a different ``name=``.
+            If ``name`` is empty, the message is ``add_simulation_step: name must be a
+            non-empty string, got ''.``
             Also for each case in which
             :func:`~vivarium.dagger.frontend.simulation_step.simulation_step` raises it.
         vivarium.dagger.backend.wiring.WiringError
@@ -458,7 +495,7 @@ class Pipeline:
             :func:`~vivarium.dagger.frontend.simulation_step.simulation_step` raises it.
         """
         keys = [outputs]
-        self._check_new(outputs if name is None else name, keys)
+        self._check_new(_step_name({"outputs": outputs}, name, "add_simulation_step"), keys)
         task = compile_simulation_step(
             spec=spec,
             branches=branches,
@@ -470,7 +507,7 @@ class Pipeline:
             resources=resources,
             name=name,
         )
-        self._add(task, keys)
+        self._add(task, keys, "simulation")
 
     def add_task(self, task: Task) -> None:
         """Add ``task``, a step that is already compiled, to the end of the pipeline.
@@ -480,15 +517,27 @@ class Pipeline:
         :func:`~vivarium.dagger.frontend.python_step.python_step`, or built by hand as a
         :class:`~vivarium.dagger.backend.task.Task`. The pipeline's registry is private
         and knows only the root inputs and the outputs of steps added with the step
-        methods. So :func:`~vivarium.dagger.frontend.execution.preview` names by path
+        methods. So :func:`~vivarium.dagger.frontend.execution.plan` names by path
         each output of such a task and each input whose key the pipeline does not know,
         and a step added with a step method cannot name one of its outputs as an input.
 
         The pipeline checks the task before anything changes, and a task that is refused
         is not added. Each output that is a file path node is compared, by its resolved
-        path, with the outputs of the steps already added; any other output is not. The
+        path, with the pipeline's declared root inputs and with the outputs of the steps
+        already added; any other output is not. The
         ``dagger`` command refuses a pipeline in which two steps have an output that is
         not a path node with the same node name.
+
+        A hand-built task's outputs do not go through the pipeline's registry, so they
+        are not checked to be inside the run's output directory, or not inside another
+        step's output, as the step methods' outputs are.
+
+        Add a task after the steps it depends on. This is not checked when the task is
+        added. It is checked when the pipeline is built:
+        :func:`~vivarium.dagger.frontend.execution.run`,
+        :func:`~vivarium.dagger.frontend.execution.plan` and the ``dagger`` command
+        refuse a pipeline in which a step depends on a step added after it, and name
+        both steps.
 
         Parameters
         ----------
@@ -501,6 +550,13 @@ class Pipeline:
             If the task's name is the name of a step already added; the message starts
             with ``Step '<name>':`` and says to give each step a different ``name=``.
         vivarium.dagger.backend.wiring.WiringError
+            If one of the task's output paths is the path of a declared root input, or
+            a folder that holds one; the message starts with ``Step '<name>':`` and goes
+            on as
+            :meth:`~vivarium.dagger.backend.wiring.FileRegistry.check_not_root_input`
+            describes, naming an output that the pipeline's registry does not know by
+            its path. A task with such an output gets this error even if another of its
+            outputs is another step's output or its name is already taken.
             If one of the task's output paths is an output of a step already added,
             whichever way that step was added; the message starts with
             ``Step '<name>':`` and names the output, by its file key if the pipeline's
@@ -509,6 +565,13 @@ class Pipeline:
             pipeline, this error is raised, not the ``ValueError`` for the name.
         """
         paths = _output_paths(task)
+        for path in paths:
+            key = self._registry.key_for(path)
+            label = repr(key) if key is not None else repr(str(path))
+            try:
+                self._registry.check_not_root_input(path, label)
+            except WiringError as error:
+                raise WiringError(f"Step {task.name!r}: {error}") from None
         for path in paths:
             producer = self._producer_of(path)
             if producer is not None:
@@ -520,12 +583,13 @@ class Pipeline:
                 )
         self._check_name(task.name)
         self._tasks.append(task)
+        self._kinds[task.name] = "task"
         for path in paths:
             self._task_outputs[path] = task.name
 
-    def _check_new(self, step: str | None, keys: Iterable[FileKey]) -> None:
+    def _check_new(self, step: str, keys: Iterable[FileKey]) -> None:
         """Refuse a step whose name or one of whose outputs an added step already has."""
-        # A missing or empty name is the step function's error to report.
+        # An empty output key as the default name is the step function's error to report.
         if not step:
             return
         # Outputs first: two unnamed steps that produce one key also share a default
@@ -556,23 +620,27 @@ class Pipeline:
             return self._producers[key]
         return self._task_outputs.get(path)
 
-    def _add(self, task: Task, keys: Iterable[FileKey]) -> None:
-        """Append ``task`` and record it as the producer of each of ``keys``."""
+    def _add(self, task: Task, keys: Iterable[FileKey], kind: str) -> None:
+        """Append ``task`` of ``kind`` and record it as the producer of each of ``keys``."""
         self._tasks.append(task)
+        self._kinds[task.name] = kind
         for key in keys:
             self._producers[key] = task.name
 
 
 @dataclass(frozen=True)
 class _PipelineSnapshot:
-    """Hold the fixed tasks, state directory, registry and resources that one run reads."""
+    """Hold the fixed tasks, state directory, registry, resources and step kinds of a run."""
 
     tasks: Sequence[Task]
     # The absolute directory for pytask's configuration, state database and lockfile.
     root: Path
-    # Without a registry, preview names files by path.
+    # Without a registry, plan names files by path.
     registry: FileRegistry | None = None
     resources: Mapping[str, Any] = field(default_factory=dict)
+    # Each step's kind by step name, as the Pipeline method that added it names it:
+    # "python", "notebook", "command", "simulation", or "task" for add_task.
+    kinds: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Store ``tasks`` as a tuple; reject a relative root or non-mapping resources."""
@@ -609,8 +677,9 @@ def freeze(pipeline: Pipeline) -> _PipelineSnapshot:
     -------
         A new snapshot on each call, whose ``tasks`` are the tasks of the steps added so
         far, as a tuple in the order they were added, whose ``root`` is
-        :attr:`Pipeline.state`, whose ``registry`` is the pipeline's registry, and whose
-        ``resources`` are a copy of :attr:`Pipeline.resources`.
+        :attr:`Pipeline.state`, whose ``registry`` is the pipeline's registry, whose
+        ``resources`` are a copy of :attr:`Pipeline.resources`, and whose ``kinds`` map
+        each step's name to the kind of step the pipeline added it as.
 
     Raises
     ------
@@ -625,6 +694,7 @@ def freeze(pipeline: Pipeline) -> _PipelineSnapshot:
         root=pipeline.state,
         registry=pipeline._registry,
         resources=pipeline.resources,
+        kinds=dict(pipeline._kinds),
     )
 
 
@@ -647,8 +717,6 @@ def _check_run_name(root: Path, run_name: str) -> None:
             "name, such as 'run1', that names a directory under the output root "
             f"{root}."
         )
-    # Normalize lexically, not with resolve(), so a run directory that is a symlink to
-    # another place is still accepted, as FileRegistry accepts it.
     run_dir = Path(os.path.normpath(root / run_name))
     state_root = root / STATE_DIR
     if root not in run_dir.parents:
@@ -663,4 +731,29 @@ def _check_run_name(root: Path, run_name: str) -> None:
             f"which is {STATE_DIR!r} or inside it; that directory holds the state of every "
             f"run under the output root {root}. Give a run name outside {STATE_DIR!r}, such "
             "as 'run1'."
+        )
+    # The join is not normalized first, so a link before '..' is followed as the operating
+    # system follows it. Path.resolve raises on a link loop in Python 3.11 and 3.12;
+    # os.path.realpath does not.
+    real_run_dir = Path(os.path.realpath(root / run_name))
+    real_state_root = Path(os.path.realpath(state_root))
+    followed = (
+        f"Pipeline run name {run_name!r} puts the run's output directory at {run_dir}, "
+        f"which is {real_run_dir} with symbolic links followed"
+    )
+    if root not in real_run_dir.parents:
+        raise ValueError(
+            f"{followed}; that is not a directory inside the output root {root}. Give a "
+            "run name whose output directory, with symbolic links followed, is inside the "
+            "output root."
+        )
+    if real_run_dir == real_state_root or real_state_root in real_run_dir.parents:
+        state = str(state_root)
+        if real_state_root != state_root:
+            state += f" ({real_state_root} with symbolic links followed)"
+        raise ValueError(
+            f"{followed}; that is the state directory {state} or inside it, and that "
+            f"directory holds the state of every run under the output root {root}. Give a "
+            "run name whose output directory, with symbolic links followed, is outside "
+            "the state directory."
         )

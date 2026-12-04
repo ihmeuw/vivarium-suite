@@ -38,7 +38,7 @@ from tests.bridge.helpers import (
 )
 from vivarium.dagger.backend.build import build, outcomes
 from vivarium.dagger.backend.nodes import file_node
-from vivarium.dagger.backend.preview import preview
+from vivarium.dagger.backend.plan import plan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry
 from vivarium.dagger.bridge import execute
@@ -88,7 +88,7 @@ _SPOILED = [
 
 _Recording = Callable[[Session, list[PTask], Path], list[PTask]]
 """What a test does in place of the bridge's recording: given the build's session, its
-stale tasks in plan order and the run directory, return the tasks left without a result."""
+out-of-date tasks in plan order and the run directory, return the tasks left without a result."""
 
 
 @pytest.fixture(autouse=True)
@@ -528,7 +528,7 @@ def test_a_step_that_failed_on_its_node_is_planned_again_by_the_next_build(
 def test_every_result_is_recorded_after_a_failure_with_stop_after_first_failure(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """With stop_after_first_failure=True, when the first stale step in plan order fails on its node, an independent stale step after it in plan order still reports SUCCESS and gets a pytask.lock entry."""
+    """With stop_after_first_failure=True, when the first out-of-date step in plan order fails on its node, an independent out-of-date step after it in plan order still reports SUCCESS and gets a pytask.lock entry."""
     targets = {
         "a_fails.parquet": step_targets.raise_step_failure,
         "b_succeeds.parquet": step_targets.constant,
@@ -599,19 +599,19 @@ def test_a_missing_output_report_shows_only_pytasks_message(tmp_path: Path) -> N
 
 
 @pytest.mark.usefixtures("fake_jobmon")
-def test_editing_a_bridged_output_makes_preview_report_its_step_would_be_executed(
+def test_editing_a_bridged_output_makes_plan_report_its_step_would_be_executed(
     tmp_path: Path,
 ) -> None:
-    """After a bridged build of the harness fixture with stable code identities, appending a byte to the final output makes preview() report the final step WOULD_BE_EXECUTED and its upstream step SKIP_UNCHANGED."""
+    """After a bridged build of the harness fixture with stable code identities, appending a byte to the final output makes plan() report the final step WOULD_BE_EXECUTED and its upstream step SKIP_UNCHANGED."""
     fx = _stable_fixture(tmp_path)
     ran = dict.fromkeys(fx.steps, TaskOutcome.SUCCESS)
     assert outcomes(build(fx.tasks, fx.state, jobmon=True)) == ran
     upstream, final = fx.steps
 
     with Perturbed(fx.registry.path_for(final), b"\0"):
-        plan = {step.name: step.outcome for step in preview(fx.tasks, fx.state)}
+        planned = {step.name: step.outcome for step in plan(fx.tasks, fx.state)}
 
-    assert plan == {
+    assert planned == {
         upstream: TaskOutcome.SKIP_UNCHANGED,
         final: TaskOutcome.WOULD_BE_EXECUTED,
     }
@@ -659,7 +659,7 @@ def test_a_result_with_empty_output_adds_no_report_sections(tmp_path: Path) -> N
 def test_a_step_with_the_default_code_identity_is_submitted_on_every_bridged_build(
     tmp_path: Path, fake_jobmon: FakeJobmon
 ) -> None:
-    """With the default always-stale code identity, a second bridged build of the unchanged harness fixture binds a plan with both steps again and reports both SUCCESS."""
+    """With the default always-out-of-date code identity, a second bridged build of the unchanged harness fixture binds a plan with both steps again and reports both SUCCESS."""
     fx = build_fixture(tmp_path)
     ran = dict.fromkeys(fx.steps, TaskOutcome.SUCCESS)
     assert outcomes(build(fx.tasks, fx.state, jobmon=True)) == ran
@@ -675,15 +675,15 @@ def test_a_step_with_the_default_code_identity_is_submitted_on_every_bridged_bui
 
 @pytest.mark.usefixtures("fake_jobmon")
 @pytest.mark.parametrize("reverse", [False, True], ids=["plan_order", "reverse_order"])
-def test_results_are_recorded_in_the_order_of_the_stale_tasks(
+def test_results_are_recorded_in_the_order_of_the_out_of_date_tasks(
     tmp_path: Path, reverse: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_record_available, given two stale tasks whose result files are both in the run directory, appends their reports to session.execution_reports in the order of the stale list, whatever the order of the directory listing."""
+    """_record_available, given two out-of-date tasks whose result files are both in the run directory, appends their reports to session.execution_reports in the order of the out of date list, whatever the order of the directory listing."""
     tasks = _constant_steps(registry(tmp_path), ["first.parquet", "second.parquet"])
     given: list[str] = []
 
     def record_in_order(session: Session, stale: list[PTask], workdir: Path) -> list[PTask]:
-        """Record with the stale tasks in plan order, or in reverse plan order."""
+        """Record with the out-of-date tasks in plan order, or in reverse plan order."""
         ordered = stale[::-1] if reverse else stale
         given.extend(task.name for task in ordered)
         return _record_available(session, ordered, workdir)
@@ -700,7 +700,7 @@ def test_results_are_recorded_in_the_order_of_the_stale_tasks(
 def test_a_result_still_being_written_is_not_recorded_and_its_task_is_returned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_record_available, given a run directory that holds only '<signature>.result.json.<host>.<pid>.tmp' for a stale task, appends no report for it and returns it."""
+    """_record_available, given a run directory that holds only '<signature>.result.json.<host>.<pid>.tmp' for an out-of-date task, appends no report for it and returns it."""
     tasks = _constant_steps(registry(tmp_path), ["pending.parquet"])
     appended: list[ExecutionReport] = []
 
@@ -726,12 +726,12 @@ def test_a_result_still_being_written_is_not_recorded_and_its_task_is_returned(
 def test_record_available_returns_the_tasks_without_a_result_in_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_record_available, given a result file for the first of three stale tasks only, records the first and returns the other two in the order of the stale list."""
+    """_record_available, given a result file for the first of three out-of-date tasks only, records the first and returns the other two in the order of the out of date list."""
     tasks = _constant_steps(registry(tmp_path), ["a.parquet", "b.parquet", "c.parquet"])
     appended: list[ExecutionReport] = []
 
     def record_first_only(session: Session, stale: list[PTask], workdir: Path) -> list[PTask]:
-        """Record the stale tasks in reverse plan order, with a result for the first only."""
+        """Record the out-of-date tasks in reverse plan order, with a result for the first only."""
         ordered = stale[::-1]
         for task in ordered[1:]:
             (workdir / f"{task.signature}{RESULT_SUFFIX}").unlink()
@@ -754,7 +754,7 @@ def test_record_available_returns_the_tasks_without_a_result_in_order(
 def test_an_unreadable_result_file_is_a_fail_naming_the_file(
     tmp_path: Path, how: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_record_available, given for one stale task a result file that cannot be read as a node result (text that is not JSON, a JSON array, an object without exc_type, an object whose success is the string 'true' or whose stdout is null, or a directory at the result file's path) and a valid result for another, returns, reports the first FAIL with a RemoteTaskFailed whose message names the step and the file and whose exc_type, exc_message and node_traceback are None, and still records the second SUCCESS."""
+    """_record_available, given for one out-of-date task a result file that cannot be read as a node result (text that is not JSON, a JSON array, an object without exc_type, an object whose success is the string 'true' or whose stdout is null, or a directory at the result file's path) and a valid result for another, returns, reports the first FAIL with a RemoteTaskFailed whose message names the step and the file and whose exc_type, exc_message and node_traceback are None, and still records the second SUCCESS."""
     tasks = _constant_steps(registry(tmp_path), ["broken.parquet", "fine.parquet"])
     broken: list[str] = []
 

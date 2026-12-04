@@ -28,7 +28,7 @@ from tests.frontend.notebooks import (
     write_source_notebook,
 )
 from vivarium.dagger.backend.build import build, outcomes, run_command
-from vivarium.dagger.backend.preview import Reason, preview
+from vivarium.dagger.backend.plan import Reason, plan
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.frontend.notebook_step import (
@@ -658,7 +658,7 @@ def converged(tmp_path_factory: pytest.TempPathFactory) -> _Converged:
 def test_notebook_step_returns_one_command_task_under_the_declared_env(
     tmp_path: Path,
 ) -> None:
-    """notebook_step returns one Task whose run is a str, whose env is the declared env, and whose resources are carried (empty when omitted)."""
+    """notebook_step returns one Task whose run is a str, whose env is the declared env, or sys.prefix when omitted, and whose resources are carried (empty when omitted)."""
     registry, source = _registry(tmp_path), _source(tmp_path)
     resources: dict[str, Any] = {"cores": 2, "memory": "4G", "runtime": "1h"}
 
@@ -670,12 +670,14 @@ def test_notebook_step_returns_one_command_task_under_the_declared_env(
         resources=resources,
     )
     bare = notebook_step(source, executed="executed/bare.ipynb", registry=registry, env=_ENV)
+    default = notebook_step(source, executed="executed/default.ipynb", registry=registry)
 
     assert isinstance(task, Task)
     assert isinstance(task.run, str)
     assert task.env == _ENV
     assert task.resources == resources
     assert bare.resources == {}
+    assert default.env == sys.prefix
 
 
 def test_name_defaults_to_the_executed_key_and_can_be_overridden(tmp_path: Path) -> None:
@@ -1000,27 +1002,27 @@ def test_unchanged_notebook_step_skips_on_rebuild(converged: _Converged) -> None
     assert rebuilt == {_STALE_STEP: TaskOutcome.SKIP_UNCHANGED}
 
 
-def test_changed_parameter_makes_preview_report_the_command_changed(
+def test_changed_parameter_makes_plan_report_the_command_changed(
     converged: _Converged,
 ) -> None:
-    """After a build, a preview with one parameter changed reports the step as would-run with '<step>::__command__' among its reasons."""
+    """After a build, a plan with one parameter changed reports the step as would-run with '<step>::__command__' among its reasons."""
     assert converged.first == {_STALE_STEP: TaskOutcome.SUCCESS}
 
-    [step] = preview(converged.tasks(location="180"), converged.state)
+    [step] = plan(converged.tasks(location="180"), converged.state)
 
     command = f"{_STALE_STEP}::__command__"
     assert step.would_run
     assert Reason(node=command, kind="changed") in step.reasons, step.reasons
 
 
-def test_edited_source_notebook_makes_preview_report_it_changed(
+def test_edited_source_notebook_makes_plan_report_it_changed(
     converged: _Converged,
 ) -> None:
-    """After a build, a preview with the source notebook edited reports the step as would-run with the notebook's path among its reasons."""
+    """After a build, a plan with the source notebook edited reports the step as would-run with the notebook's path among its reasons."""
     assert converged.first == {_STALE_STEP: TaskOutcome.SUCCESS}
 
     with Perturbed(converged.source, b"\n"):
-        [step] = preview(converged.tasks(), converged.state)
+        [step] = plan(converged.tasks(), converged.state)
 
     notebook_path = converged.source.resolve().as_posix()
     assert step.would_run
@@ -1804,9 +1806,9 @@ def test_describe_notebook_failure_is_none_for_a_task_that_is_not_a_notebook_ste
     tmp_path: Path,
 ) -> None:
     """A python_step task and a hand-built command task, each with a CalledProcessError, are described as None."""
-    registry = FileRegistry(tmp_path / "out", "run1")
+    registry = _registry(tmp_path)
     python_task = python_step(
-        _offset_table, inputs={}, outputs="offset.parquet", registry=registry
+        _offset_table, inputs={"table": "raw"}, outputs="offset.parquet", registry=registry
     )
     command_task = Task(
         name="shout",
@@ -2531,3 +2533,22 @@ def test_importing_notebook_step_imports_neither_papermill_nor_nbformat() -> Non
     )
 
     assert completed.returncode == 0, completed.stderr
+
+
+# --- Messages (MIC-7848) ---
+
+
+def test_notebook_step_with_an_empty_name_names_notebook_step(tmp_path: Path) -> None:
+    """notebook_step() called directly with name='' raises ValueError "notebook_step: name must be a non-empty string, got ''." and the message does not contain 'Task name'."""
+    with pytest.raises(ValueError) as info:
+        notebook_step(
+            _source(tmp_path),
+            executed=_EXECUTED_KEY,
+            registry=_registry(tmp_path),
+            env=_ENV,
+            name="",
+        )
+
+    message = str(info.value)
+    assert message == "notebook_step: name must be a non-empty string, got ''.", message
+    assert "Task name" not in message, message

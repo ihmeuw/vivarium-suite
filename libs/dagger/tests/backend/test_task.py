@@ -61,8 +61,8 @@ def test_task_rejects_empty_name() -> None:
         Task(**_task_kwargs(name=""))
 
 
-def test_task_defaults_code_id_to_always_stale() -> None:
-    """Default an omitted code_id to an always-stale node named for the task."""
+def test_task_defaults_code_id_to_always_out_of_date() -> None:
+    """Default an omitted code_id to an always-out-of-date node named for the task."""
     kwargs = _task_kwargs(name="build_artifact")
     del kwargs["code_id"]
 

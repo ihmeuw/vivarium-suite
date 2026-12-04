@@ -1,23 +1,23 @@
-"""Run the stale steps of a build as one Jobmon workflow.
+"""Run the out-of-date steps of a build as one Jobmon workflow.
 
 :mod:`~vivarium.dagger.bridge.plugin` registers this module for a build that sets
 ``jobmon=True``. Its :func:`pytask_execute_build` hook takes the place of pytask's own
 loop, so no step's body runs in the build's process. The hook plans the build with
-pytask's own dry-run protocol, turns every stale step into a recipe with
+pytask's own dry-run protocol, turns every out-of-date step into a recipe with
 :func:`~vivarium.dagger.bridge.payload.payload_for`, and runs the steps as one Jobmon
-workflow in which each step waits for its nearest stale ancestors.
+workflow in which each step waits for its nearest out-of-date ancestors.
 
-Before pytask runs a step locally, it decides whether the step is stale, checks that the
-step's inputs exist, and creates the parent directory of each output. For a stale step
-with no stale ancestor, planning does all three, so it can create output directories even
+Before pytask runs a step locally, it decides whether the step is out of date, checks that the
+step's inputs exist, and creates the parent directory of each output. For an out-of-date step
+with no out-of-date ancestor, planning does all three, so it can create output directories even
 for a step that the bridge then refuses or, with ``force``, fails for a missing input.
-pytask marks every step after a stale step to run without checking its inputs. Unless
-such a step is deselected or persisted, it is stale, and the bridge submits it even when a
-local build would skip it because its stale ancestor wrote the same content again. With
+pytask marks every step after an out-of-date step to run without checking its inputs. Unless
+such a step is deselected or persisted, it is out of date, and the bridge submits it even when a
+local build would skip it because its out-of-date ancestor wrote the same content again. With
 ``force``, planning checks the inputs of no step.
-Before it writes anything, the bridge therefore checks the inputs of every stale step
-itself: each input with a file path must exist unless a stale step produces it. A stale
-step with a missing input is reported as FAIL and every stale step after it as
+Before it writes anything, the bridge therefore checks the inputs of every out-of-date step
+itself: each input with a file path must exist unless an out-of-date step produces it. An out-of-date
+step with a missing input is reported as FAIL and every out-of-date step after it as
 SKIP_PREVIOUS_FAILED, as a local build reports them, and the bridge submits none of these
 steps. It creates the output directories of every step that it submits before it submits
 anything, so a step whose output directory does not exist yet runs on a node as it does
@@ -25,17 +25,17 @@ locally. pytask's ``max_failures`` and ``stop_after_first_failure`` apply to pla
 and to this input check, so a failure that makes pytask stop the build ends it there and
 nothing is submitted. They do not apply to the steps that run through Jobmon.
 
-Planning goes through pytask's per-task protocol, so pytask's table lists each stale step
+Planning goes through pytask's per-task protocol, so pytask's table lists each out-of-date step
 as "would be executed", and lists it again when its result is recorded. The summary counts
 each step once.
 
 After the workflow ends, the hook records each step's result from the file that the node
 runner wrote. Recording runs pytask's own per-task hooks in the build's process, so pytask
 checks and hashes each step's outputs and writes its lockfile entry exactly as a local
-build does, and a later build skips a step whose inputs and code are unchanged. A step
-that failed on its node is reported as FAIL with :class:`RemoteTaskFailed`. Nothing is
-recorded while the workflow runs, so pytask's table shows no step finishing until the
-whole workflow ends.
+build does, and a later build skips a step whose inputs and code identity are unchanged
+(with the default code identity, none is). A step that failed on its node is reported as
+FAIL with :class:`RemoteTaskFailed`. Nothing is recorded while the workflow runs, so
+pytask's table shows no step finishing until the whole workflow ends.
 
 The hook then settles every submitted step that still has no report, so each step of the
 plan ends with exactly one report. A step after a failed step is reported as
@@ -44,7 +44,8 @@ SKIP_PREVIOUS_FAILED, and any other step without a result is reported as FAIL wi
 status. Settlement runs no step's body. SIGTERM while the bridge binds or runs the
 Jobmon workflow becomes :class:`BridgeInterrupted`: the hook then stops waiting for the
 workflow, records the results already written, settles the rest and returns, so pytask
-still writes its lockfile. The hook does not cancel the workflow, so its jobs that are
+still writes its lockfile. A SIGTERM after that is ignored until the hook has written
+the run's final state. The hook does not cancel the workflow, so its jobs that are
 already on compute nodes can still be running. Each run also keeps a state file (see
 :mod:`~vivarium.dagger.bridge.state`) that gives its Jobmon workflow id even when the
 build is killed. To continue a stopped run, build again: the next build plans from the
@@ -69,8 +70,9 @@ import shlex
 import signal
 import sys
 import threading
-from collections.abc import Iterator, Mapping, MutableMapping, Sequence, Set
-from contextlib import contextmanager
+import time
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence, Set
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
@@ -202,7 +204,12 @@ class RemoteTaskFailed(Exception):
 
 
 class BridgeInterrupted(SystemExit):
-    """Raised on SIGTERM while the bridge binds or runs the Jobmon workflow.
+    """Raised on the first SIGTERM or SIGHUP while the bridge binds or runs the workflow.
+
+    It is also raised when Jobmon's run has not returned by half of
+    ``jobmon_settle_margin`` before the Slurm allocation ends. It is raised at most once
+    in a build: the bridge ignores every later SIGTERM and SIGHUP until it has written the
+    run's final state.
 
     The bridge raises it in the build's main thread. It subclasses :class:`SystemExit`,
     not :class:`Exception`, so that it passes through Jobmon's handlers, which catch
@@ -214,7 +221,7 @@ class BridgeInterrupted(SystemExit):
 
 @hookimpl(tryfirst=True)
 def pytask_execute_build(session: Session) -> bool:
-    """Run the build's stale steps as one Jobmon workflow instead of in this process.
+    """Run the build's out-of-date steps as one Jobmon workflow instead of in this process.
 
     Before anything else, the hook takes the run lock with
     :func:`~vivarium.dagger.backend.lock.run_lock` on ``<root>/run.lock``
@@ -243,31 +250,31 @@ def pytask_execute_build(session: Session) -> bool:
 
     With the lock held, the hook first plans the build with pytask's dry-run protocol, in
     topological order with the steps of each wave sorted by name, and appends the report
-    of every step that is not stale to ``session.execution_reports``: unchanged, skipped
+    of every step that is not out of date to ``session.execution_reports``: unchanged, skipped
     (including steps that a pytask expression or marker expression deselects), persisted,
     or failed at plan time, such as a step whose input file is missing, together with the
     steps after it. ``session.config["dry_run"]`` is ``True`` only while planning and is
-    ``False`` again afterwards, even if planning raises. With nothing stale, the hook
+    ``False`` again afterwards, even if planning raises. With nothing out of date, the hook
     stops there: it creates no run directory and binds no workflow. If pytask asks the
     build to stop during planning, after an interrupt or once plan-time failures reach
     ``max_failures`` (one with ``stop_after_first_failure``), planning ends with that
     step, the steps it has not reached get no report, and the hook stops there too: it
-    creates no run directory and submits none of the stale steps it has already planned.
+    creates no run directory and submits none of the out-of-date steps it has already planned.
 
-    Next it checks the inputs of every stale step, because planning checks no input of a
-    step after a stale step and, with ``force``, no input of any step. Each input with a
-    file path must exist unless a stale step produces it. A stale step with a missing
+    Next it checks the inputs of every out-of-date step, because planning checks no input of a
+    step after an out-of-date step and, with ``force``, no input of any step. Each input with a
+    file path must exist unless an out-of-date step produces it. An out-of-date step with a missing
     input is reported as FAIL, with a plain message that names the step and the path of
-    each missing input and has no traceback or chained error, and every stale step after
+    each missing input and has no traceback or chained error, and every out-of-date step after
     it is reported as SKIP_PREVIOUS_FAILED. A step that planning already reported keeps
     that report. The hook writes nothing for the steps it reports here and does not submit
     them, although with ``force`` planning can already have created the output directory
-    of such a step that has no stale ancestor. If a failure here makes pytask ask the
+    of such a step that has no out-of-date ancestor. If a failure here makes pytask ask the
     build to stop (``stop_after_first_failure``, or ``max_failures`` reached), the check
     ends with that step, the steps it has not reached get no report, and the hook submits
-    nothing, as when planning stops. Otherwise the other stale steps, including the stale
+    nothing, as when planning stops. Otherwise the other out-of-date steps, including the out-of-date
     ancestors of a failed step, are the steps to submit. If there are none, the hook stops
-    there, as with nothing stale.
+    there, as with nothing out of date.
 
     Next it builds a recipe for every step to submit, resolving each declared env once for
     the whole plan. If any of these steps cannot run on a compute node, because
@@ -277,13 +284,16 @@ def pytask_execute_build(session: Session) -> bool:
     the controller, each such step is reported as FAIL with the reason as a plain
     message. No recipe, run directory or output is then written and nothing is
     submitted, although planning, like
-    :func:`~vivarium.dagger.backend.preview.preview`, can already have created output
+    :func:`~vivarium.dagger.backend.plan.plan`, can already have created output
     directories.
 
     Otherwise it checks the Jobmon environment and works out how long Jobmon may run the
     workflow. That is ``jobmon_timeout`` when the build sets it, which must then be a
     positive whole number of seconds. Without it, inside a Slurm allocation (with
-    ``SLURM_JOB_ID`` set), it is the allocation's remaining time less a safety buffer, from
+    ``SLURM_JOB_ID`` set) whose end time ``SLURM_JOB_END_TIME`` is a whole number, it is
+    the time left until that end less ``jobmon_settle_margin``, in whole seconds. In an
+    allocation without that end time, it is the allocation's remaining time less a safety
+    buffer, from
     :func:`vivarium.cluster_tools.core.cluster.interface.get_workflow_timeout_seconds`, as
     for the ``dagger`` runner; outside one, it is Jobmon's own default. Next, if the
     latest earlier run under the root whose Jobmon workflow was bound
@@ -303,8 +313,8 @@ def pytask_execute_build(session: Session) -> bool:
     step to submit, and binds and runs one workflow. Its entries are the steps to submit
     in plan order, named by step and carrying each step's
     :attr:`~vivarium.dagger.backend.task.Task.resources`. Each entry waits for the
-    step's nearest stale ancestors, found by walking back through data nodes and through
-    steps that are not stale. Each entry's command runs
+    step's nearest out-of-date ancestors, found by walking back through data nodes and through
+    steps that are not out of date. Each entry's command runs
     :func:`~vivarium.dagger.bridge.runner.runner_command` for its recipe with this
     Python environment's ``bin`` directories first on ``PATH``, and the runner writes
     the result to ``<signature>.result.json`` beside the recipe. The workflow is named
@@ -316,16 +326,28 @@ def pytask_execute_build(session: Session) -> bool:
     ``"running"``, the workflow id, and every submitted step as pending, so a build
     killed from then on leaves the workflow id behind.
 
-    While the hook binds and runs the workflow in the main thread, the first SIGTERM that
-    the process receives raises :class:`BridgeInterrupted`, and any later SIGTERM is
-    ignored until the run has stopped. Afterwards SIGTERM's earlier handler is in effect
-    again. If Jobmon put its own handler in front of the bridge's meanwhile, which it does
-    when it sets up its logging and which calls the bridge's handler in turn, the bridge's
-    handler is switched off instead, so that a later SIGTERM gets the earlier handling. Off
-    the main thread, the hook changes no signal handling. A :class:`BridgeInterrupted`, or
-    a ``KeyboardInterrupt`` from Jobmon (which Jobmon raises when a user confirms the stop
-    at its prompt), stops the run; the hook catches it and goes on to record and settle the
-    run, so pytask still writes its lockfile.
+    From the moment the hook starts to bind the workflow until it has written the run's
+    final state, in the main thread, SIGTERM and SIGHUP do not end the process. While the
+    hook binds and runs the workflow, the first one that the process receives raises
+    :class:`BridgeInterrupted`. Every other one, whether it arrives while that exception
+    unwinds, while the hook records and settles the steps, or while it writes the final
+    state, is ignored, also when the run was not interrupted. So a signal that is sent
+    twice, as Slurm sends SIGTERM at a time limit, cannot stop the hook from recording. A
+    signal that the process already ignores, as SIGHUP is under ``nohup``, stays ignored
+    and its handling is not changed. In a Slurm allocation whose end time
+    (``SLURM_JOB_END_TIME``) is known, an alarm set for half of ``jobmon_settle_margin``
+    before the end raises :class:`BridgeInterrupted` in the same way if Jobmon's run has
+    not returned by then, after the hook prints a line saying that Jobmon had not returned
+    and when the allocation ends. The alarm is cleared when the run stops, and SIGALRM's
+    earlier handler is in effect again then. The earlier handlers of SIGTERM and SIGHUP
+    are in effect again when the hook has written the final state, or when it leaves with
+    an error. If Jobmon put its own handler in front of the bridge's meanwhile, which it
+    does for SIGTERM when it sets up its logging and which calls the bridge's handler in
+    turn, the bridge's handler is switched off instead, so that a later signal gets the
+    earlier handling. Off the main thread, the hook changes no signal handling. A
+    :class:`BridgeInterrupted`, or a ``KeyboardInterrupt`` from Jobmon (which Jobmon
+    raises when a user confirms the stop at its prompt), stops the run; the hook catches
+    it and goes on to record and settle the run, so pytask still writes its lockfile.
 
     When the run has stopped, the hook records the result of each submitted step whose
     result file is in the run directory, in plan order, and appends its report to
@@ -364,9 +386,7 @@ def pytask_execute_build(session: Session) -> bool:
     call. pytask then marks every step after such a FAIL as skipped, so those steps are
     reported as SKIP_PREVIOUS_FAILED and not as further FAILs. Every submitted step thus
     ends with exactly one report, also when ``max_failures`` or
-    ``stop_after_first_failure`` is set. A SIGTERM that arrives while the hook records or
-    settles gets the earlier handling, by default ending the process, and pytask's lockfile
-    journal then keeps the steps recorded so far.
+    ``stop_after_first_failure`` is set.
 
     Last, the hook writes the run's state file again, with the status ``"interrupted"``
     after an interrupt and ``"finished"`` otherwise, Jobmon's workflow status, the error
@@ -391,10 +411,15 @@ def pytask_execute_build(session: Session) -> bool:
         :class:`~vivarium.dagger.backend.lock.RunLocked`. This is checked before anything
         else, so nothing has then been planned, created or written, and pytask's lockfile
         and journal are left as they are. Also if the Jobmon environment check fails; if
-        ``jobmon_timeout`` is set to anything but a positive whole number of seconds, with
-        a message that names the key and the value; or if ``jobmon_timeout`` is not set and
-        the Slurm allocation's remaining time cannot be read or is shorter than the safety
-        buffer, with a message that gives that error and says to set ``jobmon_timeout``. In
+        ``jobmon_timeout`` or ``jobmon_settle_margin`` is set to anything but a positive
+        whole number of seconds, with a message that names the key and the value; if
+        ``jobmon_timeout`` is not set and the Slurm allocation, by its end time
+        ``SLURM_JOB_END_TIME``, has no more time left than ``jobmon_settle_margin``, with a
+        message that gives the seconds left and the margin and says to start in a longer
+        allocation or set a smaller ``jobmon_settle_margin``; or if ``jobmon_timeout`` is not
+        set, the allocation's end time is not in the environment, and its remaining time
+        cannot be read or is shorter than the safety buffer, with a message that gives that
+        error and says to set ``jobmon_timeout``. In
         these cases no run directory has been created. Also if Jobmon refuses to bind the
         workflow, which the adapter reports as
         :class:`~vivarium.dagger.bridge._jobmon_adapter.JobmonBindError`, for example
@@ -448,25 +473,30 @@ def _execute(session: Session) -> bool:
         _jobmon_adapter.check_environment(cluster)
     except _jobmon_adapter.JobmonEnvironmentError as error:
         raise _failure(str(error)) from error
-    timeout = _workflow_timeout(config)
+    margin = _seconds("jobmon_settle_margin", config["jobmon_settle_margin"])
+    end = _allocation_end()
+    timeout = _workflow_timeout(config, end, margin)
     root = Path(config["root"])
     _warn_if_last_run_unfinished(root)
     workdir = _new_run_directory(root)
     plan = _compile(session, to_submit, payloads, workdir)
     _prepare_products(session, to_submit)
-    jobmon_run, interrupted = _bind_and_run(session, plan, to_submit, workdir, timeout)
-    leftovers = _record_available(session, to_submit, workdir)
-    cause = _cause(jobmon_run, interrupted=interrupted)
-    _settle(session, leftovers, jobmon_run, cause, workdir=workdir)
-    final = RunState(
-        workdir=workdir,
-        status="interrupted" if interrupted else "finished",
-        workflow_id=None if jobmon_run is None else jobmon_run.workflow_id,
-        workflow_status=None if jobmon_run is None else jobmon_run.status,
-        error=_run_error(jobmon_run),
-        pending=_not_succeeded(session, to_submit),
-    )
-    write_run_state(final)
+    with _signals_held() as waiting:
+        jobmon_run, interrupted = _bind_and_run(
+            session, plan, to_submit, workdir, timeout, waiting=waiting(end, margin)
+        )
+        leftovers = _record_available(session, to_submit, workdir)
+        cause = _cause(jobmon_run, interrupted=interrupted)
+        _settle(session, leftovers, jobmon_run, cause, workdir=workdir)
+        final = RunState(
+            workdir=workdir,
+            status="interrupted" if interrupted else "finished",
+            workflow_id=None if jobmon_run is None else jobmon_run.workflow_id,
+            workflow_status=None if jobmon_run is None else jobmon_run.status,
+            error=_run_error(jobmon_run),
+            pending=_not_succeeded(session, to_submit),
+        )
+        write_run_state(final)
     session.config[RUN_STATE_KEY] = final
     return True
 
@@ -508,14 +538,14 @@ def _refuse(session: Session, error: RunLocked) -> ExecutionError:
     Return a new ExecutionError for the caller to raise.
     """
     # Without this, pytask_unconfigure would rewrite the holder's pytask.lock from this
-    # build's stale state and delete the holder's journal.
+    # build's leftover state and delete the holder's journal.
     session.config["lockfile_state"] = None
     session.config[RUN_REFUSED_KEY] = error
     return _failure(str(error))
 
 
 def _plan(session: Session) -> list[PTask]:
-    """Dry-run the tasks, append each report that is not stale, and return the stale tasks."""
+    """Dry-run the tasks, append each report that is not out of date, and return the out-of-date tasks."""
     stale: list[PTask] = []
     session.config["dry_run"] = True
     try:
@@ -574,7 +604,7 @@ def _load(node: object, *, is_product: bool) -> Any:
 
 
 def _missing_inputs(session: Session, task: PTask, stale: Set[str]) -> list[str]:
-    """Return the sorted paths of the task's missing inputs that no stale task produces."""
+    """Return the sorted paths of the task's missing inputs that no out-of-date task produces."""
     missing: list[str] = []
     for signature in session.dag.predecessors(task.signature):
         node = session.dag.nodes[signature]
@@ -585,7 +615,7 @@ def _missing_inputs(session: Session, task: PTask, stale: Set[str]) -> list[str]
 
 
 def _check_inputs(session: Session, stale: list[PTask]) -> list[PTask]:
-    """Report the stale tasks that miss an input and those after them; return the others.
+    """Report the out-of-date tasks that miss an input and those after them; return the others.
 
     End at a failure after which pytask asks the build to stop, as planning does.
     """
@@ -619,7 +649,7 @@ def _check_inputs(session: Session, stale: list[PTask]) -> list[PTask]:
 def _payloads(
     session: Session, stale: list[PTask], env_paths: MutableMapping[str, str]
 ) -> dict[str, Payload] | None:
-    """Return each stale task's recipe, or report the refused ones as FAIL and return None."""
+    """Return each out-of-date task's recipe, or report the refused ones as FAIL and return None."""
     payloads: dict[str, Payload] = {}
     refusals: list[tuple[PTask, str]] = []
     for pytask_task in stale:
@@ -672,30 +702,63 @@ def _failure(message: str) -> ExecutionError:
     return ExecutionError(message)
 
 
-def _workflow_timeout(config: Mapping[str, Any]) -> int | None:
-    """Return Jobmon's timeout from ``jobmon_timeout`` or the Slurm allocation, or None."""
-    value: object = config.get("jobmon_timeout")
-    if value is None:
-        # Imported here, so that loading the bridge does not import cluster-tools.
-        from vivarium.cluster_tools.core.cluster.interface import get_workflow_timeout_seconds
+def _workflow_timeout(config: Mapping[str, Any], end: int | None, margin: int) -> int | None:
+    """Return Jobmon's timeout from ``jobmon_timeout`` or the Slurm allocation, or None.
 
-        try:
-            return get_workflow_timeout_seconds()
-        # ValueError: squeue gave a remaining time that cluster-tools cannot parse, such as
-        # UNLIMITED or NOT_SET.
-        except (RuntimeError, ValueError) as error:
+    ``end`` is the allocation's end time from :func:`_allocation_end`, and ``margin`` is
+    the checked ``jobmon_settle_margin``.
+    """
+    value: object = config.get("jobmon_timeout")
+    if value is not None:
+        return _seconds("jobmon_timeout", value)
+    if end is not None:
+        left = end - time.time()
+        timeout = int(left - margin)
+        if timeout <= 0:
             raise _failure(
-                "The bridge could not work out how long Jobmon may run the workflow from "
-                f"the remaining time of this Slurm allocation ({error}). Set "
-                "jobmon_timeout to the number of seconds that Jobmon may run the workflow."
-            ) from error
+                f"This Slurm allocation ends in {max(int(left), 0)} seconds "
+                "(SLURM_JOB_END_TIME), which is not more than jobmon_settle_margin, "
+                f"{margin} seconds, so Jobmon would have no time to run the workflow. "
+                "Start the build in a longer allocation or set a smaller "
+                "jobmon_settle_margin."
+            )
+        return timeout
+    # Imported here, so that loading the bridge does not import cluster-tools.
+    from vivarium.cluster_tools.core.cluster.interface import get_workflow_timeout_seconds
+
+    try:
+        return get_workflow_timeout_seconds()
+    # ValueError: squeue gave a remaining time that cluster-tools cannot parse, such as
+    # UNLIMITED or NOT_SET.
+    except (RuntimeError, ValueError) as error:
+        raise _failure(
+            "The bridge could not work out how long Jobmon may run the workflow from "
+            f"the remaining time of this Slurm allocation ({error}). Set "
+            "jobmon_timeout to the number of seconds that Jobmon may run the workflow."
+        ) from error
+
+
+def _seconds(key: str, value: object) -> int:
+    """Return ``value`` if it is a positive whole number, else fail naming ``key``."""
     # bool is a subclass of int, but True is not a number of seconds.
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     raise _failure(
-        "jobmon_timeout must be a positive whole number of seconds, but the build set it "
+        f"{key} must be a positive whole number of seconds, but the build set it "
         f"to {value!r}."
     )
+
+
+def _allocation_end() -> int | None:
+    """Return the Slurm allocation's end time in seconds since the epoch, or None.
+
+    None outside an allocation and when ``SLURM_JOB_END_TIME`` is not a whole number.
+    """
+    if os.environ.get("SLURM_JOB_ID") is None:
+        return None
+    text = os.environ.get("SLURM_JOB_END_TIME", "").strip()
+    # isdecimal, unlike int(), refuses signs, underscores and an empty string.
+    return int(text) if text.isdecimal() else None
 
 
 def _warn_if_last_run_unfinished(root: Path) -> None:
@@ -741,10 +804,13 @@ def _bind_and_run(
     submitted: Sequence[PTask],
     workdir: Path,
     timeout: int | None,
+    *,
+    waiting: AbstractContextManager[None],
 ) -> tuple[JobmonRun | None, bool]:
     """Bind and run ``plan``; return the run and whether the build was interrupted.
 
     The run is None if the build was interrupted before the workflow was bound.
+    ``waiting`` is the wait of :func:`_signals_held`, in which a signal interrupts.
     """
     config = session.config
     cluster: str = config["jobmon_cluster"]
@@ -752,7 +818,7 @@ def _bind_and_run(
     bind_error: _jobmon_adapter.JobmonBindError | None = None
     interrupted = False
     try:
-        with _sigterm_raises():
+        with waiting:
             try:
                 jobmon_run = _jobmon_adapter.bind(
                     plan,
@@ -777,7 +843,7 @@ def _bind_and_run(
                 _jobmon_adapter.run(jobmon_run, seconds_until_timeout=timeout)
     except (BridgeInterrupted, KeyboardInterrupt):
         interrupted = True
-    # Raised outside the SIGTERM block, so that a SIGTERM cannot turn it into an interrupt.
+    # Raised outside the wait, so that a signal cannot turn it into an interrupt.
     if bind_error is not None:
         raise _failure(
             f"Jobmon could not bind the workflow on the {cluster!r} cluster. Check "
@@ -828,7 +894,7 @@ def _new_run_directory(root: Path) -> Path:
 
 
 def _prepare_products(session: Session, stale: list[PTask]) -> None:
-    """Create the stale tasks' product directories, as pytask's task setup does."""
+    """Create the out-of-date tasks' product directories, as pytask's task setup does."""
     for task in stale:
         try:
             for signature in session.dag.successors(task.signature):
@@ -844,7 +910,7 @@ def _prepare_products(session: Session, stale: list[PTask]) -> None:
 
 
 def _stale_upstreams(session: Session, signature: str, stale: Set[str]) -> set[str]:
-    """Return the nearest stale tasks upstream of ``signature``."""
+    """Return the nearest out-of-date tasks upstream of ``signature``."""
     found: set[str] = set()
     seen: set[str] = set()
     pending = list(session.dag.predecessors(signature))
@@ -871,7 +937,7 @@ def _node_command(payload_path: Path, result_path: Path) -> str:
 def _compile(
     session: Session, stale: list[PTask], payloads: Mapping[str, Payload], workdir: Path
 ) -> list[PlanEntry]:
-    """Write the recipes into ``workdir`` and return a plan entry per stale task, in order."""
+    """Write the recipes into ``workdir`` and return a plan entry per out-of-date task, in order."""
     order = [task.signature for task in stale]
     stale_signatures = set(order)
     plan: list[PlanEntry] = []
@@ -893,7 +959,7 @@ def _compile(
 
 
 def _record_available(session: Session, stale: Sequence[PTask], workdir: Path) -> list[PTask]:
-    """Record the stale tasks that have a result file; return the others in order.
+    """Record the out-of-date tasks that have a result file; return the others in order.
 
     A task with a result that pytask has marked ``skip_ancestor_failed`` is reported as
     SKIP_PREVIOUS_FAILED instead of being recorded.
@@ -987,46 +1053,112 @@ def _finish(session: Session, task: PTask, report: ExecutionReport) -> None:
     session.execution_reports.append(report)
 
 
+_INTERRUPTS = (signal.SIGTERM, signal.SIGHUP)
+"""The signals that the bridge handles from the bind until it has written the final state."""
+
+
 @contextmanager
-def _sigterm_raises() -> Iterator[None]:
-    """Turn the first SIGTERM into ``BridgeInterrupted`` in the main thread while the block runs."""
+def _signals_held() -> Iterator[Callable[[int | None, int], AbstractContextManager[None]]]:
+    """Keep SIGTERM and SIGHUP from ending the process, in the main thread.
+
+    Yield the context manager of the wait for Jobmon. In it, the first of these signals
+    raises ``BridgeInterrupted``, and one that arrived before the wait raises when the
+    wait starts; every other one is ignored. With the allocation's end time as its first
+    argument, an alarm raises in the same way ``margin / 2`` seconds before the end,
+    unless that time has passed.
+    """
     # signal.signal raises ValueError off the main thread.
     if threading.current_thread() is not threading.main_thread():
-        yield
+        yield lambda end, margin: nullcontext()
         return
-    previous = signal.getsignal(signal.SIGTERM)
+    current: dict[int, Any] = {signum: signal.getsignal(signum) for signum in _INTERRUPTS}
+    # A signal that the process ignores, as SIGHUP under nohup, is meant to stay ignored.
+    previous = {
+        signum: handling for signum, handling in current.items() if handling != signal.SIG_IGN
+    }
     active = True
+    waiting = False
+    waited = False
+    early = False
     raised = False
 
     def handler(signum: int, frame: FrameType | None) -> None:
-        """Raise BridgeInterrupted once, then ignore SIGTERM; when off, pass it on."""
-        nonlocal raised
+        """Raise BridgeInterrupted once, in the wait; else ignore; when off, pass it on."""
+        nonlocal early, raised
         if not active:
-            _forward_sigterm(previous, signum, frame)
+            _forward_signal(previous[signum], signum, frame)
+            return
+        if not waiting:
+            # Before the wait, the signal is kept for the wait to raise.
+            early = early or not waited
             return
         if raised:
             return
         raised = True
         raise BridgeInterrupted(INTERRUPTED_EXIT_CODE)
 
+    @contextmanager
+    def wait(end: int | None, margin: int) -> Iterator[None]:
+        """Let the first signal, or the alarm before ``end``, raise BridgeInterrupted."""
+        nonlocal waiting, waited, raised
+        previous_alarm = signal.getsignal(signal.SIGALRM)
+        delay = None if end is None else end - margin / 2 - time.time()
+        alarm_set = False
+
+        def alarm(signum: int, frame: FrameType | None) -> None:
+            """Say why the bridge stops waiting and raise, unless an interrupt was raised."""
+            nonlocal raised
+            if not waiting or raised or end is None:
+                return
+            raised = True
+            _warn(
+                "Jobmon's run had not returned, and this Slurm allocation ends at "
+                f"{datetime.fromtimestamp(end).astimezone():%Y-%m-%d %H:%M:%S %Z}, so the "
+                "bridge stopped waiting for the workflow and settles the run."
+            )
+            raise BridgeInterrupted(INTERRUPTED_EXIT_CODE)
+
+        try:
+            waiting = waited = True
+            if early and not raised:
+                raised = True
+                raise BridgeInterrupted(INTERRUPTED_EXIT_CODE)
+            if delay is not None and delay > 0:
+                signal.signal(signal.SIGALRM, alarm)
+                alarm_set = True
+                signal.setitimer(signal.ITIMER_REAL, delay)
+            yield
+        finally:
+            waiting = False
+            if alarm_set:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                _restore_handler(signal.SIGALRM, alarm, previous_alarm)
+
     try:
-        signal.signal(signal.SIGTERM, handler)
-        yield
+        for signum in previous:
+            signal.signal(signum, handler)
+        yield wait
     finally:
         active = False
         # Jobmon's logging setup can put a handler in front of this one that calls it and
-        # stays installed. Switched off, this one then passes SIGTERM to ``previous``.
-        if signal.getsignal(signal.SIGTERM) is handler:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+        # stays installed. Switched off, this one then passes the signal to ``previous``.
+        for signum, handling in previous.items():
+            _restore_handler(signum, handler, handling)
 
 
-def _forward_sigterm(previous: object, signum: int, frame: FrameType | None) -> None:
-    """Handle SIGTERM as ``previous``, the handler from before the bridge's, would."""
+def _restore_handler(signum: int, ours: object, previous: Any) -> None:
+    """Put ``previous`` back as the handler of ``signum`` if ``ours`` is still installed."""
+    if signal.getsignal(signum) is ours:
+        signal.signal(signum, signal.SIG_DFL if previous is None else previous)
+
+
+def _forward_signal(previous: object, signum: int, frame: FrameType | None) -> None:
+    """Handle ``signum`` as ``previous``, the handler from before the bridge's, would."""
     if callable(previous):
         previous(signum, frame)
     elif previous != signal.SIG_IGN:
-        signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
 
 
 def _settle(

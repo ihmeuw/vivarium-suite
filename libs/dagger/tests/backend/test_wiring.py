@@ -106,17 +106,20 @@ def test_declared_root_input_without_a_file_is_unresolved(tmp_path: Path) -> Non
 def test_root_input_colliding_with_an_output_path_is_a_definition_error(
     tmp_path: Path,
 ) -> None:
-    """A root input resolving onto a produced key's path is caught, not silently merged."""
+    """A root input resolving onto a produced key's path is caught, not silently merged: register_output raises check_not_root_input's message naming both the output key and the root input's key, and the output key stays unproduced."""
     out = tmp_path / "out"
-    reg = FileRegistry(out, "run1", root_inputs={"raw": out / "run1" / "collide.csv"})
+    source = out / "run1" / "collide.csv"
+    reg = FileRegistry(out, "run1", root_inputs={"raw": source})
 
     with pytest.raises(WiringError) as excinfo:
         reg.register_output("collide.csv")
 
-    message = str(excinfo.value)
-    assert "raw" in message
-    assert "collide.csv" in message
-    assert "one path" in message
+    assert str(excinfo.value) == (
+        f"output 'collide.csv' at {source.resolve()} is the declared root input 'raw'; "
+        "a step cannot also produce it."
+    )
+    with pytest.raises(WiringError, match="no registered producer"):
+        reg.resolve_input("collide.csv")
 
 
 def test_registry_wires_a_runnable_pipeline(tmp_path: Path) -> None:
@@ -200,6 +203,166 @@ def test_key_for_returns_the_key_of_a_root_input(tmp_path: Path) -> None:
 
     assert reg.key_for(source) == "bop"
     assert reg.key_for(str(source)) == "bop"
+
+
+def test_check_not_root_input_refuses_a_root_inputs_path_naming_its_key(
+    tmp_path: Path,
+) -> None:
+    """check_not_root_input of a declared root input's path, given as declared, relative, through '..' or through a symbolic link, with the label repr of the root key, raises WiringError reading "output '<root key>' is a declared root input at <path>; a step cannot also produce it."."""
+    source = tmp_path / "sources" / "bop.csv"
+    source.parent.mkdir()
+    source.write_text("x")
+    (tmp_path / "link").symlink_to(tmp_path / "sources", target_is_directory=True)
+    reg = FileRegistry(tmp_path / "out", "run1", root_inputs={"bop": source})
+    expected = (
+        f"output 'bop' is a declared root input at {source.resolve()}; a step cannot "
+        "also produce it."
+    )
+
+    for path in _spellings_of(tmp_path, source):
+        with pytest.raises(WiringError) as excinfo:
+            reg.check_not_root_input(path, "'bop'")
+
+        assert str(excinfo.value) == expected, path
+
+
+def _spellings_of(tmp_path: Path, source: Path) -> list[Path | str]:
+    """Return spellings of ``source``, where ``tmp_path/link`` links to its folder."""
+    return [
+        source,
+        str(source),
+        os.path.relpath(source),
+        tmp_path / "sources" / ".." / "sources" / "bop.csv",
+        tmp_path / "link" / "bop.csv",
+    ]
+
+
+def test_check_not_root_input_names_both_keys_when_the_label_is_another_key(
+    tmp_path: Path,
+) -> None:
+    """check_not_root_input of a declared root input's path, in any spelling, with a label that is not repr of the root key raises WiringError reading "output <label> at <path> is the declared root input '<root key>'; a step cannot also produce it."."""
+    source = tmp_path / "sources" / "bop.csv"
+    source.parent.mkdir()
+    source.write_text("x")
+    (tmp_path / "link").symlink_to(tmp_path / "sources", target_is_directory=True)
+    reg = FileRegistry(tmp_path / "out", "run1", root_inputs={"bop": source})
+
+    for path in _spellings_of(tmp_path, source):
+        for label in ("'other_key'", repr(str(path)), "bop"):
+            with pytest.raises(WiringError) as excinfo:
+                reg.check_not_root_input(path, label)
+
+            assert str(excinfo.value) == (
+                f"output {label} at {source.resolve()} is the declared root input 'bop'; "
+                "a step cannot also produce it."
+            ), (path, label)
+
+
+def _holds_message(label: str, folder: Path, key: str, source: Path) -> str:
+    """Return check_not_root_input's message for a folder that holds a root input."""
+    return (
+        f"output {label} at {folder.resolve()} holds the declared root input {key!r} at "
+        f"{source.resolve()}; a step's output cannot hold a root input."
+    )
+
+
+def test_check_not_root_input_refuses_a_folder_that_holds_a_root_input(
+    tmp_path: Path,
+) -> None:
+    """check_not_root_input of a folder that holds a declared root input, directly or deeper, raises WiringError that names the label, the folder's path, the root input's key and its path, and says a step's output cannot hold a root input; with two root inputs inside, it names the first declared."""
+    sources = tmp_path / "sources"
+    zeta = sources / "nested" / "zeta.csv"
+    alpha = sources / "alpha.csv"
+    zeta.parent.mkdir(parents=True)
+    zeta.write_text("z")
+    alpha.write_text("a")
+    # 'zeta' is declared first though it sorts last and lies deeper than 'alpha'.
+    reg = FileRegistry(tmp_path / "out", "run1", root_inputs={"zeta": zeta, "alpha": alpha})
+    folders = {
+        "'nested'": sources / "nested",
+        "'sources'": sources,
+        repr(str(tmp_path)): tmp_path,
+        "'dotted'": sources / "nested" / ".." / "nested",
+    }
+
+    for label, folder in folders.items():
+        with pytest.raises(WiringError) as excinfo:
+            reg.check_not_root_input(folder, label)
+
+        assert str(excinfo.value) == _holds_message(label, folder, "zeta", zeta), folder
+
+
+def test_check_not_root_input_accepts_other_paths(tmp_path: Path) -> None:
+    """check_not_root_input raises nothing for a sibling of a root input, a file inside a folder next to it, a registered output's path, or a path where nothing is registered."""
+    sources = tmp_path / "sources"
+    source = sources / "nested" / "bop.csv"
+    source.parent.mkdir(parents=True)
+    source.write_text("x")
+    reg = FileRegistry(tmp_path / "out", "run1", root_inputs={"bop": source})
+    reg.register_output("x.csv")
+    reg.register_directory_output("sims/one", "finished.txt")
+    paths = [
+        sources / "nested" / "sibling.csv",
+        sources / "nested" / "beside" / "inner.csv",
+        sources / "nested_too" / "inner.csv",
+        sources / "nest",
+        reg.path_for("x.csv"),
+        reg.path_for("sims/one"),
+        tmp_path / "elsewhere.csv",
+    ]
+
+    for path in paths:
+        reg.check_not_root_input(path, repr(str(path)))
+
+
+def test_register_output_refuses_a_folder_key_that_holds_a_root_input(
+    tmp_path: Path,
+) -> None:
+    """With a root input declared at a file inside the run's output directory, register_output and register_directory_output of a key whose path is a folder holding that file raise WiringError with check_not_root_input's message, naming the key as the label."""
+    source = tmp_path / "out" / "run1" / "inputs" / "deep" / "raw.csv"
+    source.parent.mkdir(parents=True)
+    source.write_text("x")
+    reg = FileRegistry(tmp_path / "out", "run1", root_inputs={"raw": source})
+    calls: list[Callable[[str], object]] = [
+        reg.register_output,
+        lambda key: reg.register_directory_output(key, "finished.txt"),
+    ]
+
+    for call in calls:
+        for key in ("inputs", "inputs/deep"):
+            expected = _holds_message(repr(key), reg.path_for(key), "raw", source)
+            assert _wiring_message(call, key) == expected, key
+            assert reg.key_for(reg.path_for(key)) is None, key
+
+
+def test_a_folder_key_that_holds_a_root_input_declared_as_a_symbolic_link_is_refused(
+    tmp_path: Path,
+) -> None:
+    """With a root input declared at <run dir>/inputs/raw.csv, a symbolic link to a file outside the run, register_output and register_directory_output of the folder key 'inputs' raise WiringError with check_not_root_input's folder message, naming the label 'inputs' and the root key, while a file output beside the link is accepted."""
+    target = tmp_path / "sources" / "raw.csv"
+    target.parent.mkdir()
+    target.write_text("x")
+    link = tmp_path / "out" / "run1" / "inputs" / "raw.csv"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(target)
+    root_inputs = {"raw": link}
+    reg = FileRegistry(tmp_path / "out", "run1", root_inputs=root_inputs)
+    calls: list[Callable[[str], object]] = [
+        reg.register_output,
+        lambda key: reg.register_directory_output(key, "finished.txt"),
+    ]
+    folder = reg.path_for("inputs")
+
+    for call in calls:
+        message = _wiring_message(call, "inputs")
+
+        assert message.startswith(
+            f"output 'inputs' at {folder} holds the declared root input 'raw' at "
+        ), message
+        assert message.endswith("; a step's output cannot hold a root input."), message
+        assert reg.key_for(folder) is None
+    beside = FileRegistry(tmp_path / "out", "run1", root_inputs=root_inputs)
+    assert beside.register_output("inputs/other.csv").path == folder / "other.csv"
 
 
 def test_key_for_returns_none_for_an_unregistered_path(tmp_path: Path) -> None:
@@ -579,3 +742,326 @@ def test_check_output_raises_what_register_output_raises(tmp_path: Path) -> None
         message = _wiring_message(reg.check_output, key)
         assert message == _wiring_message(reg.register_output, key), key
     assert reg.key_for(reg.path_for("b/../a.csv")) == "a.csv"
+
+
+# One output key registered twice
+
+
+def test_register_output_twice_returns_the_same_node(tmp_path: Path) -> None:
+    """On FileRegistry(tmp_path / 'out', 'run1'), register_output('x.csv') called twice returns the identical node both times, and key_for(path_for('x.csv')) is 'x.csv'."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+
+    first = reg.register_output("x.csv")
+
+    assert reg.register_output("x.csv") is first
+    assert reg.key_for(reg.path_for("x.csv")) == "x.csv"
+
+
+# Outputs stay inside the run and out of each other
+
+
+_LINKS_FOLLOWED = "with symbolic links followed"
+"""The words of the outside message that say a key's path is taken with links followed."""
+
+_ROOT_INPUT = "root input"
+"""The words of the outside message that point to a root input for a file outside the run."""
+
+_RUN_DIRECTORY_REPLACED = "a run directory is replaced on every run"
+"""The words of the message for an output inside a run directory."""
+
+_ONE_HOLDS_ANOTHER = "one output cannot hold another"
+"""The words of the message for an output inside a file output."""
+
+
+def _run_directory(reg: FileRegistry) -> Path:
+    """Return the run's output directory with symbolic links followed."""
+    return reg.path_for(".")
+
+
+def _assert_outside(message: str, reg: FileRegistry, key: str, path: Path) -> None:
+    """Assert that ``message`` is the outside message for ``key`` at ``path``."""
+    assert repr(key) in message, message
+    assert str(path) in message, message
+    assert str(_run_directory(reg)) in message, message
+    assert _LINKS_FOLLOWED in message, message
+    assert _ROOT_INPUT in message, message
+
+
+@pytest.mark.parametrize("key", ["../escaped.csv", "a/../../escaped.csv"])
+def test_an_output_key_that_leaves_the_run_is_refused(tmp_path: Path, key: str) -> None:
+    """register_output of a key whose path is outside the run's output directory raises WiringError naming the key, its path and the run's output directory, and saying to use a key that stays inside it or a root input; nothing is registered."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    path = reg.path_for(key)
+
+    message = _wiring_message(reg.register_output, key)
+
+    _assert_outside(message, reg, key, path)
+    assert reg.key_for(path) is None
+    with pytest.raises(WiringError):
+        reg.resolve_input(key)
+
+
+@pytest.mark.parametrize("key", [".", ""])
+def test_an_output_key_that_is_the_run_directory_itself_is_refused(
+    tmp_path: Path, key: str
+) -> None:
+    """register_output('.') and register_output('') raise WiringError naming the key and saying it resolves to the run's output directory itself, not that it is not inside it; nothing is registered."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    path = reg.path_for(key)
+
+    message = _wiring_message(reg.register_output, key)
+
+    assert repr(key) in message, message
+    assert "resolves to the run's output directory" in message, message
+    assert "itself" in message, message
+    assert "not inside" not in message, message
+    assert reg.key_for(path) is None
+    with pytest.raises(WiringError):
+        reg.resolve_input(key)
+
+
+def test_an_absolute_output_key_outside_the_run_is_refused(tmp_path: Path) -> None:
+    """register_output of an absolute key outside the run's output directory raises WiringError with the outside message, and key_for of that path is None afterwards."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    key = str(tmp_path.resolve() / "elsewhere" / "x.csv")
+
+    message = _wiring_message(reg.register_output, key)
+
+    _assert_outside(message, reg, key, Path(key))
+    assert reg.key_for(key) is None
+
+
+def test_an_absolute_output_key_inside_the_run_is_accepted(tmp_path: Path) -> None:
+    """register_output of an absolute key that points inside the run's output directory returns a node at that path."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    path = tmp_path.resolve() / "out" / "run1" / "sub" / "x.csv"
+
+    node = reg.register_output(str(path))
+
+    assert node.path == path
+
+
+def test_keys_that_stay_inside_the_run_are_accepted(tmp_path: Path) -> None:
+    """Keys 'a/../b.csv', 'sub/../sub/x.csv' and 'deep/nested/folder/x.csv' register at paths inside the run's output directory."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    run_directory = _run_directory(reg)
+
+    for key, relative in [
+        ("a/../b.csv", "b.csv"),
+        ("sub/../sub/x.csv", "sub/x.csv"),
+        ("deep/nested/folder/x.csv", "deep/nested/folder/x.csv"),
+    ]:
+        node = reg.register_output(key)
+
+        assert node.path == run_directory / relative, key
+        assert reg.key_for(run_directory / relative) == key, key
+
+
+def test_a_key_under_a_link_that_leaves_the_run_is_refused(tmp_path: Path) -> None:
+    """With <run dir>/big a symbolic link to a directory outside the run, register_output('big/x.csv') raises WiringError with the outside message, which says symbolic links are followed."""
+    run_directory = tmp_path / "out" / "run1"
+    run_directory.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, run_directory / "big")
+    reg = FileRegistry(tmp_path / "out", "run1")
+
+    message = _wiring_message(reg.register_output, "big/x.csv")
+
+    _assert_outside(message, reg, "big/x.csv", elsewhere.resolve() / "x.csv")
+    assert reg.key_for(elsewhere / "x.csv") is None
+
+
+def test_a_key_under_a_link_inside_the_run_is_accepted(tmp_path: Path) -> None:
+    """With <run dir>/alias a symbolic link to <run dir>/real, register_output('alias/x.csv') is accepted at the real path."""
+    run_directory = tmp_path / "out" / "run1"
+    (run_directory / "real").mkdir(parents=True)
+    os.symlink(run_directory / "real", run_directory / "alias")
+    reg = FileRegistry(tmp_path / "out", "run1")
+
+    node = reg.register_output("alias/x.csv")
+
+    assert node.path == (run_directory / "real" / "x.csv").resolve()
+
+
+def test_outputs_are_accepted_when_the_run_directory_links_inside_the_output_root(
+    tmp_path: Path,
+) -> None:
+    """With the run directory itself a symbolic link to a directory inside the output root, register_output('x.csv') is accepted at the linked directory's real path."""
+    real = tmp_path / "out" / "real"
+    real.mkdir(parents=True)
+    os.symlink(real, tmp_path / "out" / "run1")
+    reg = FileRegistry(tmp_path / "out", "run1")
+
+    node = reg.register_output("x.csv")
+
+    assert node.path == real.resolve() / "x.csv"
+
+
+def test_check_output_refuses_a_key_that_leaves_the_run_and_registers_nothing(
+    tmp_path: Path,
+) -> None:
+    """check_output('../escaped.csv') raises the same WiringError as register_output would, and nothing is registered."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    key = "../escaped.csv"
+
+    checked = _wiring_message(reg.check_output, key)
+
+    assert reg.key_for(reg.path_for(key)) is None
+    with pytest.raises(WiringError):
+        reg.resolve_input(key)
+    assert checked == _wiring_message(reg.register_output, key)
+
+
+def test_a_file_output_inside_a_run_directory_is_refused(tmp_path: Path) -> None:
+    """After register_directory_output('sim', ...), register_output('sim/extra.csv') raises WiringError naming both keys and both paths and saying a run directory is replaced on every run."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    reg.register_directory_output("sim", _DONE)
+
+    message = _wiring_message(reg.register_output, "sim/extra.csv")
+
+    assert "'sim'" in message, message
+    assert "'sim/extra.csv'" in message, message
+    assert str(reg.path_for("sim")) in message, message
+    assert str(reg.path_for("sim/extra.csv")) in message, message
+    assert _RUN_DIRECTORY_REPLACED in message, message
+    assert reg.key_for(reg.path_for("sim/extra.csv")) is None
+
+
+def test_a_run_directory_over_a_file_output_is_refused(tmp_path: Path) -> None:
+    """After register_output('sim/extra.csv'), register_directory_output('sim', ...) raises WiringError naming both keys and saying a run directory is replaced on every run."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    reg.register_output("sim/extra.csv")
+
+    with pytest.raises(WiringError) as excinfo:
+        reg.register_directory_output("sim", _DONE)
+
+    message = _message(excinfo)
+    assert "'sim'" in message, message
+    assert "'sim/extra.csv'" in message, message
+    assert _RUN_DIRECTORY_REPLACED in message, message
+
+
+def test_a_run_directory_inside_another_run_directory_is_refused(tmp_path: Path) -> None:
+    """After register_directory_output('sim', ...), register_directory_output('sim/inner', ...) raises WiringError naming both keys and saying a run directory is replaced on every run."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    reg.register_directory_output("sim", _DONE)
+
+    with pytest.raises(WiringError) as excinfo:
+        reg.register_directory_output("sim/inner", _DONE)
+
+    message = _message(excinfo)
+    assert "'sim'" in message, message
+    assert "'sim/inner'" in message, message
+    assert _RUN_DIRECTORY_REPLACED in message, message
+
+
+def test_a_run_directory_inside_a_file_output_gets_the_file_outputs_reason(
+    tmp_path: Path,
+) -> None:
+    """After register_output('a.csv'), register_directory_output('a.csv/sim', ...) raises WiringError naming both keys and saying one output cannot hold another, not that a run directory is replaced on every run: the outer output chooses the reason."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    reg.register_output("a.csv")
+
+    with pytest.raises(WiringError) as excinfo:
+        reg.register_directory_output("a.csv/sim", _DONE)
+
+    message = _message(excinfo)
+    assert "'a.csv'" in message, message
+    assert "'a.csv/sim'" in message, message
+    assert _ONE_HOLDS_ANOTHER in message, message
+    assert _RUN_DIRECTORY_REPLACED not in message, message
+
+
+def test_a_file_output_over_a_run_directory_gets_the_file_outputs_reason(
+    tmp_path: Path,
+) -> None:
+    """After register_directory_output('sim/inner', ...), register_output('sim') raises WiringError naming both keys and saying one output cannot hold another: the outer output, a file, chooses the reason."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    reg.register_directory_output("sim/inner", _DONE)
+
+    message = _wiring_message(reg.register_output, "sim")
+
+    assert "'sim'" in message, message
+    assert "'sim/inner'" in message, message
+    assert _ONE_HOLDS_ANOTHER in message, message
+
+
+@pytest.mark.parametrize("first, second", [("a", "a/b"), ("a/b", "a")])
+def test_a_file_output_inside_another_file_output_is_refused(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    """After register_output(first), register_output(second), where one key's path is inside the other's, raises WiringError naming both keys and saying one output cannot hold another."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    reg.register_output(first)
+
+    message = _wiring_message(reg.register_output, second)
+
+    assert repr(first) in message, message
+    assert repr(second) in message, message
+    assert _ONE_HOLDS_ANOTHER in message, message
+
+
+def test_a_file_beside_a_run_directory_with_a_shared_prefix_is_accepted(
+    tmp_path: Path,
+) -> None:
+    """After register_directory_output('sim', ...), register_output('simx/a.csv') and register_output('sim.csv') are accepted."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+    reg.register_directory_output("sim", _DONE)
+
+    for key in ("simx/a.csv", "sim.csv"):
+        assert reg.register_output(key).path == reg.path_for(key), key
+
+
+def test_registering_the_same_output_twice_is_still_accepted(tmp_path: Path) -> None:
+    """register_output('x.csv') twice and register_directory_output('sim', ...) twice each return the same node, with no nesting error against itself."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+
+    file = reg.register_output("x.csv")
+    directory = reg.register_directory_output("sim", _DONE)
+
+    assert reg.register_output("x.csv") is file
+    assert reg.register_directory_output("sim", _DONE) is directory
+
+
+def test_root_inputs_anywhere_are_unaffected(tmp_path: Path) -> None:
+    """A registry whose root inputs point outside the output root and inside the run's output directory resolves both as inputs, and registers unrelated outputs as before."""
+    outside = tmp_path / "sources" / "bop.csv"
+    inside = tmp_path / "out" / "run1" / "delivered" / "coverage.csv"
+    for source in (outside, inside):
+        source.parent.mkdir(parents=True)
+        source.write_text("x")
+    reg = FileRegistry(
+        tmp_path / "out", "run1", root_inputs={"bop": outside, "coverage": inside}
+    )
+
+    produced = [reg.register_output(key) for key in ("x.csv", "sub/y.csv")]
+
+    assert reg.resolve_input("bop").path == outside.resolve()
+    assert reg.resolve_input("coverage").path == inside.resolve()
+    assert [node.path for node in produced] == [
+        reg.path_for("x.csv"),
+        reg.path_for("sub/y.csv"),
+    ]
+
+
+def test_a_folder_output_over_a_root_input_is_refused_and_a_file_beside_it_is_not(
+    tmp_path: Path,
+) -> None:
+    """With a root input at <run dir>/delivered/coverage.csv, register_directory_output('delivered', ...) raises check_not_root_input's folder message with the label 'delivered' and registers nothing, while register_output('delivered/other.csv') in a fresh registry is accepted."""
+    source = tmp_path / "out" / "run1" / "delivered" / "coverage.csv"
+    source.parent.mkdir(parents=True)
+    source.write_text("x")
+    root_inputs = {"coverage": source}
+
+    for_directory = FileRegistry(tmp_path / "out", "run1", root_inputs=root_inputs)
+    for_file = FileRegistry(tmp_path / "out", "run1", root_inputs=root_inputs)
+
+    with pytest.raises(WiringError) as excinfo:
+        for_directory.register_directory_output("delivered", _DONE)
+    file = for_file.register_output("delivered/other.csv")
+
+    folder = for_directory.path_for("delivered")
+    assert str(excinfo.value) == _holds_message("'delivered'", folder, "coverage", source)
+    assert for_directory.key_for(folder) is None
+    assert file.path == for_file.path_for("delivered/other.csv")

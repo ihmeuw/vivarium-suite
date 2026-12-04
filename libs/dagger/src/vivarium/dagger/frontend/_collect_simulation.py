@@ -7,7 +7,7 @@ file's path. That environment is a model's environment, not the pipeline's, so t
 module imports only the standard library and uses no syntax or standard-library API newer
 than Python 3.9. :func:`~vivarium.dagger.frontend.simulation_step.simulation_step` ends
 each command with a hash of this file, so editing it changes every simulation step's
-command, which makes those steps stale.
+command, which makes those steps out of date.
 
 psimulate writes one run to ``<scratch>/<model name>/<timestamp>/``. The run is complete
 when every simulation that psimulate recorded under ``metadata/`` wrote its file under

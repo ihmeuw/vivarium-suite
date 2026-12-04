@@ -36,7 +36,7 @@ SUPPORTED_SERIES: Mapping[str, str] = {
 """The release series of each Jobmon distribution that the bridge supports, by
 distribution name. A version is in a series when its leading components equal the
 series', so ``3.7.19`` is in ``3.7`` and ``3.18.0`` is not. These are the series that the
-``cluster`` extra's ``jobmon_installer_ihme`` pin installs."""
+``cluster`` extra's ``jobmon_installer_ihme`` range (10.12.x) installs."""
 
 MAX_NAME_LENGTH = 250
 """The most characters that :func:`jobmon_name` keeps."""
@@ -64,7 +64,7 @@ class JobmonBindError(RuntimeError):
 
 @dataclass(frozen=True)
 class PlanEntry:
-    """One stale step, ready to become a Jobmon task."""
+    """One out-of-date step, ready to become a Jobmon task."""
 
     signature: str
     """The step's pytask task signature, which also names its recipe and result files."""

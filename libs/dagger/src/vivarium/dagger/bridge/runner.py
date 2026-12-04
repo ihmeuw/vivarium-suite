@@ -15,6 +15,7 @@ files keep the output up to the kill.
 """
 
 import argparse
+import importlib
 import io
 import json
 import os
@@ -31,7 +32,11 @@ from typing import Any, TextIO, TypedDict, cast
 
 from vivarium.dagger.backend.build import run_command_with_bin_path
 from vivarium.dagger.bridge.payload import Payload, PythonPayload, decode
-from vivarium.dagger.frontend.python_step import PythonStepRun, resolve_reference
+from vivarium.dagger.frontend.python_step import (
+    PythonStepRun,
+    _lookup_qualname,
+    _split_reference,
+)
 
 RESULT_SUFFIX = ".result.json"
 """Suffix of a result file's name, which tells it apart from the payload, capture and
@@ -81,10 +86,14 @@ def runner_command(payload_path: Path, result_path: Path) -> str:
 
     Returns
     -------
-        ``<this interpreter> -m vivarium.dagger.bridge.runner <payload> <result>``, with
-        each part quoted for a POSIX shell.
+        ``<this interpreter> -P -m vivarium.dagger.bridge.runner <payload> <result>``,
+        with each part quoted for a POSIX shell. ``-P`` keeps the directory that the job
+        starts in off the runner's ``sys.path``, so a module there cannot take the place of
+        the step's own module.
     """
-    return shlex.join([sys.executable, "-m", _MODULE, str(payload_path), str(result_path)])
+    return shlex.join(
+        [sys.executable, "-P", "-m", _MODULE, str(payload_path), str(result_path)]
+    )
 
 
 def capture_paths(result_path: Path) -> tuple[Path, Path]:
@@ -157,21 +166,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     result (each run truncates them), and Python's own streams are line-buffered so their
     output keeps its order with a child process's. The runner changes to the payload's
     ``cwd`` and runs a python recipe as
-    ``PythonStepRun(resolve_reference(target), suffix)(**decode(kwargs))``, where
-    ``suffix`` is a suffix or a mapping of output names to suffixes, or a command recipe
-    through :func:`~vivarium.dagger.backend.build.run_command_with_bin_path`. Any
+    ``PythonStepRun(function, suffix)(**decode(kwargs))``, where ``function`` is the
+    object that the reference ``target`` names and ``suffix`` is a suffix or a mapping of
+    output names to suffixes, or a command recipe through
+    :func:`~vivarium.dagger.backend.build.run_command_with_bin_path`. The runner finds
+    ``function`` as :func:`~vivarium.dagger.frontend.python_step.resolve_reference`
+    does, in two steps: it imports the reference's module, then looks up the name in it. Any
     exception is a failure, including :class:`SystemExit` or :class:`KeyboardInterrupt`
     from the step, an unreadable payload, and an unknown ``kind``. On a failure the runner
     also writes the captured standard error tail and then the traceback to its own standard
-    error, because Jobmon keeps only the end of that stream. A target that cannot be
-    imported on the node fails with a note naming the step and the target reference. Any
-    earlier result at the result path is removed before the step runs, so a result always
-    belongs to the run whose capture files sit beside it. The descriptors, the stream
-    buffering and the working directory are restored before it returns, so it can also be
-    called in-process. A python recipe's ``sys_path`` entries that are not on ``sys.path``
-    are appended to it, after the node's own entries, before the target is imported, and
-    removed again when the step ends, so a module that the node can already import is
-    imported from where the node finds it.
+    error, because Jobmon keeps only the end of that stream. A target that the node cannot
+    import fails with a note that names the step and the target reference, in three cases
+    only. For an ``ImportError`` raised while the module is imported, the note names
+    the other module when the error names one, and otherwise says where the target's
+    module must be importable from. For an ``AttributeError`` raised while the
+    module is imported, the note says so. For a module that has no object of that
+    name, the note names the file the module was loaded from. Any other error raised
+    while the module is imported gets no note. Any earlier result at the result path is
+    removed before the step runs, so a result always belongs to the run whose capture files
+    sit beside it. The descriptors, the stream buffering and the working directory are
+    restored before it returns, so it can also be called in-process. A python recipe's
+    ``sys_path`` entries that are not on ``sys.path`` are put at the front of it, in their
+    order, before the target is imported, and removed again when the step ends. The node
+    therefore imports the target's module from the directory that the controller imported
+    it from, as a local run does, and not from a copy elsewhere on the node's ``sys.path``.
+    An entry that is already on ``sys.path`` stays where it is.
 
     Parameters
     ----------
@@ -287,7 +306,7 @@ def _run_step(payload: Payload) -> None:
     os.chdir(payload["cwd"])
     try:
         if payload["kind"] == "python":
-            with _appended_to_sys_path(payload["sys_path"]):
+            with _prepended_to_sys_path(payload["sys_path"]):
                 step = PythonStepRun(_resolve_target(payload), payload["suffix"])
                 step(**decode(payload["kwargs"]))
         elif payload["kind"] == "command":
@@ -298,19 +317,43 @@ def _run_step(payload: Payload) -> None:
 
 def _resolve_target(payload: PythonPayload) -> Callable[..., Any]:
     """Import the payload's target, adding a note that names the step if the import fails."""
+    module_name, qualname = _split_reference(payload["target"])
     try:
-        return resolve_reference(payload["target"])
-    except (ImportError, AttributeError) as error:
+        module = importlib.import_module(module_name)
+    except ImportError as error:
         error.add_note(_import_note(payload, error))
+        raise
+    except AttributeError as error:
+        error.add_note(
+            f"{_note_start(payload)}. Its module {module_name!r} was found, but importing "
+            "it raised this AttributeError, in the module's own code or in a module it "
+            "imports; the traceback shows where."
+        )
+        raise
+    try:
+        return _lookup_qualname(module, qualname)
+    except AttributeError as error:
+        loaded = getattr(module, "__file__", None)
+        source = f"from {loaded}" if loaded else "with no file"
+        error.add_note(
+            f"{_note_start(payload)}. Its module {module_name!r} was imported {source}, "
+            f"and it has no object named {qualname!r}. An older copy of the module may "
+            "come earlier on the node's sys.path."
+        )
         raise
 
 
-def _import_note(payload: PythonPayload, error: BaseException) -> str:
-    """Return the note for a target that could not be imported on this node."""
-    start = (
+def _note_start(payload: PythonPayload) -> str:
+    """Return the start that every import note shares."""
+    return (
         f"The step {payload['task']!r} could not import its target "
         f"{payload['target']!r} on this node"
     )
+
+
+def _import_note(payload: PythonPayload, error: BaseException) -> str:
+    """Return the note for a target whose module could not be imported on this node."""
+    start = _note_start(payload)
     module = payload["target"].partition(":")[0]
     missing = _missing_dependency(error, module)
     if missing is not None and isinstance(error, ModuleNotFoundError):
@@ -337,12 +380,9 @@ def _import_note(payload: PythonPayload, error: BaseException) -> str:
         for root in roots
     )
     directory = "That directory" if len(roots) == 1 else "Those directories"
-    top_level = module.split(".")[0]
     return (
-        f"{start}, from the node's own sys.path, which dagger extends with {places} after "
-        f"the node's own entries. {directory} must be readable from every compute "
-        f"node, and no other module named {top_level!r} may come earlier on the node's "
-        "sys.path, because the first one found is the one imported."
+        f"{start}. dagger puts {places} first on the node's sys.path, unless already "
+        f"there. {directory} must be readable from every compute node."
     )
 
 
@@ -356,20 +396,18 @@ def _missing_dependency(error: BaseException, module: str) -> str | None:
 
 
 @contextmanager
-def _appended_to_sys_path(entries: Sequence[str]) -> Iterator[None]:
-    """Append each of ``entries`` not on ``sys.path``; remove the ones added on exit."""
-    added: list[str] = []
-    for entry in entries:
-        if entry not in sys.path:
-            sys.path.append(entry)
-            added.append(entry)
+def _prepended_to_sys_path(entries: Sequence[str]) -> Iterator[None]:
+    """Put each of ``entries`` not on ``sys.path`` at its front; remove them on exit."""
+    added = [entry for entry in dict.fromkeys(entries) if entry not in sys.path]
+    sys.path[:0] = added
     try:
         yield
     finally:
         for entry in added:
-            # The last occurrence is the one appended here, unless the step moved it.
+            # The entry went in at the front, so its first occurrence is the one this call
+            # added, unless the step moved it; skip it if the step removed it.
             if entry in sys.path:
-                del sys.path[len(sys.path) - 1 - sys.path[::-1].index(entry)]
+                sys.path.remove(entry)
 
 
 @contextmanager

@@ -35,14 +35,14 @@ def test_file_node_resolves_relative_paths(
     assert relative.signature == absolute.signature
 
 
-def test_always_stale_node_state_changes_every_call() -> None:
+def test_always_out_of_date_node_state_changes_every_call() -> None:
     """Return a different state on each call, so the node is never seen as unchanged."""
     node = AlwaysStaleNode(name="step::code")
 
     assert len({node.state() for _ in range(5)}) == 5
 
 
-def test_always_stale_node_signature_is_stable_and_name_scoped() -> None:
+def test_always_out_of_date_node_signature_is_stable_and_name_scoped() -> None:
     """Keep one signature across calls, shared only with same-named nodes."""
     node = AlwaysStaleNode(name="step::code")
 
@@ -50,7 +50,7 @@ def test_always_stale_node_signature_is_stable_and_name_scoped() -> None:
     assert node.signature != AlwaysStaleNode(name="other::code").signature
 
 
-def test_always_stale_node_rejects_save() -> None:
+def test_always_out_of_date_node_rejects_save() -> None:
     """Reject saves: it is a dependency, not a product."""
     with pytest.raises(NotImplementedError):
         AlwaysStaleNode(name="step::code").save("x")

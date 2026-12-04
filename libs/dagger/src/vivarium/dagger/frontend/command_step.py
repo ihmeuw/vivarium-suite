@@ -15,7 +15,7 @@ named ``{placeholder}``. With an ``env``,
 directories first on ``PATH`` for the whole command.
 
 The command, with every path in it, is hashed with the step, so a changed command marks
-the step stale. Code identity defaults to always-stale, as for
+the step out of date. Code identity defaults to always out of date, as for
 :func:`~vivarium.dagger.frontend.python_step.python_step`, so in this cut a command step
 re-runs on every build.
 """
@@ -32,7 +32,11 @@ from pytask import PathNode
 
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
-from vivarium.dagger.frontend.notebook_step import _RESERVED_NAMES
+from vivarium.dagger.frontend.notebook_step import (
+    _RESERVED_NAMES,
+    _check_nested_outputs,
+    _output_label,
+)
 
 
 def command_step(
@@ -54,12 +58,11 @@ def command_step(
     ``awk`` program ``'{print $1}'`` is written ``'{{print $1}}'``. The command does not
     have to use every input and output name.
 
-    The command runs under ``/bin/sh`` (POSIX sh, which is dash on Ubuntu), not bash,
-    both locally and on a compute node. Bash syntax such as ``[[ ]]``, ``source``,
-    ``set -o pipefail`` or ``{a,b}`` brace expansion fails there, and the status of a
-    pipe ``a | b`` is the status of ``b`` alone. To use bash, write ``bash -c '...'`` or
-    put the work in a script. The command runs in the working directory of the
-    ``dagger`` process.
+    The command runs under bash with ``pipefail`` set
+    (:data:`~vivarium.dagger.backend.build.STEP_SHELL`), both locally and on a compute
+    node, so a pipe ``a | b`` fails when ``a`` fails. A pipe whose left side does not
+    stop by itself, such as ``yes y | tool``, therefore always fails. The command runs
+    in the working directory of the ``dagger`` process.
 
     Before the command runs, the parent directory of every output is created; if that
     fails, the command does not run. Outputs that an earlier run left are not removed,
@@ -76,17 +79,18 @@ def command_step(
         key is registered with ``registry`` as an output of the step. It must have at
         least one entry, and each key must resolve to its own path.
     registry
-        The producer/consumer registry that resolves keys to shared nodes.
+        The producer/consumer registry that resolves file keys to nodes.
     inputs
         Maps placeholder names to the file keys the registry resolves to the producing
         step's node (or a declared root input). An input that the command does not name
-        still orders the step after its producer and marks the step stale when its file
-        changes. To make an edit to a script that the command runs mark the step stale,
-        declare the script as a root input and pass it here.
+        still orders the step after its producer. In this alpha a command step runs on
+        every build. Once a step can be up to date, a change to any input's file will mark
+        it out of date, so declare a script that the command runs as a root input and pass it
+        here to have an edit to the script do the same.
     env
         The environment whose ``bin`` directories go first on ``PATH`` while the command
         runs: a conda env or venv name, or a path to its prefix. Resolved when the
-        pipeline is built or previewed, not here. ``None`` runs the command with the
+        pipeline is built or planned, not here. ``None`` runs the command with the
         ``PATH`` of the process that runs it. For a local run that is the ``dagger``
         process's ``PATH`` as it is. For a run through Jobmon it is the compute node's
         ``PATH`` with the ``bin`` directory of the environment ``dagger`` runs in put
@@ -114,21 +118,27 @@ def command_step(
     ------
     vivarium.dagger.backend.wiring.WiringError
         If an input key resolves to no producer and no root input, or an ``outputs`` key
-        is a declared root input or resolves to the path of a different key that is
-        already registered (another step's output or a root input). The message starts
-        with ``Step '<name>':``, followed by the registry's message, which names the
-        file key. The same key claimed by two steps is left for the build to reject.
+        is a declared root input, resolves to a path that is not strictly inside the
+        run's output directory, resolves to a declared root input's path or a folder
+        that holds one (with the messages of
+        :meth:`~vivarium.dagger.backend.wiring.FileRegistry.check_not_root_input`),
+        resolves to the path of another step's output, or resolves to a path inside
+        another step's output or one that contains it. The message starts with
+        ``Step '<name>':``, followed by the registry's message, which names the file
+        key. The same key claimed by two steps is left for the build to reject.
     ValueError
         If ``command`` is empty or only whitespace; ``name`` or ``env`` is given and
         empty; ``outputs`` is empty; ``name`` is ``None`` and ``outputs`` has more than
         one entry; a name in ``inputs`` or ``outputs`` is not a valid Python identifier,
         is a Python keyword, is reserved (``__code_id__``, ``__command__``,
         ``__executed__``, ``__notebook__``, ``__output__``) or appears in both; two
-        ``outputs`` keys resolve to one path (the message names both); an input and an
-        output are one file, by key or by resolved path (the message names both, with
-        their keys); a placeholder in ``command`` is not exactly an input or output name,
-        as for an unknown name, ``{}``, ``{0}``, a conversion, a format spec, an attribute
-        or an index; or ``command`` has a single ``{`` or ``}`` that is not part of a
+        ``outputs`` keys resolve to one path (the message names both); one ``outputs``
+        key resolves to a path inside another's (the message names both and says one
+        output cannot hold another); an input and an output are one file, by key or by
+        resolved path (the message names both, with their keys); a placeholder in
+        ``command`` is not exactly an input or output name, as for an unknown name,
+        ``{}``, ``{0}``, a conversion, a format spec, an attribute or an index; or
+        ``command`` has a single ``{`` or ``}`` that is not part of a
         placeholder. A placeholder message quotes the placeholder as written, lists the
         input and output names in sorted order, suggests the closest name when one is
         close, and says how to write a literal brace. The message for a single brace
@@ -171,6 +181,7 @@ def command_step(
     try:
         for key in output_keys.values():
             registry.check_output(key)
+        _check_nested(task_name, output_keys, output_paths)
         nodes = {param: registry.register_output(key) for param, key in output_keys.items()}
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
@@ -178,7 +189,7 @@ def command_step(
     paths = {param: Path(str(node.path)) for param, node in dependencies.items()}
     paths.update(output_paths)
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=_shell_command(segments, paths, output_paths.values()),
@@ -350,7 +361,7 @@ def _check_paths(
     """Reject two outputs at one path, or an input at an output's path."""
     claimed: dict[Path, str] = {}
     for output, path in output_paths.items():
-        label = f"output {output!r} (key {outputs[output]!r})"
+        label = _output_label(output, outputs[output])
         if path in claimed:
             raise ValueError(
                 f"Step {task_name!r}: {claimed[path]} and {label} resolve to one path "
@@ -367,6 +378,16 @@ def _check_paths(
             )
     if pairs:
         raise ValueError(_same_file_message(task_name, pairs))
+
+
+def _check_nested(
+    task_name: str, outputs: Mapping[str, FileKey], output_paths: Mapping[str, Path]
+) -> None:
+    """Reject one of a step's outputs whose path is inside another's."""
+    labels = {
+        _output_label(output, outputs[output]): path for output, path in output_paths.items()
+    }
+    _check_nested_outputs(task_name, labels)
 
 
 def _same_file_message(task_name: str, pairs: Iterable[str]) -> str:

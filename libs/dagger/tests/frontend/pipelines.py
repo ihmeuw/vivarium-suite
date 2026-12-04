@@ -30,8 +30,8 @@ def stable_snapshot(pipeline: Pipeline) -> _PipelineSnapshot:
     """Return ``pipeline`` frozen, with a stable code identity on each of its tasks.
 
     A step method cannot set its task's code identity, so a test that needs both the
-    pipeline's file keys in a preview and a step that stays current between runs passes
-    this snapshot to the private verbs ``_run`` and ``_preview``.
+    pipeline's file keys in a plan and a step that stays current between runs passes
+    this snapshot to the private verbs ``_run`` and ``_plan``.
     """
     snapshot = freeze(pipeline)
     stable = [with_stable_code_id(task) for task in snapshot.tasks]

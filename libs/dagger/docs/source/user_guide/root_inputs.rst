@@ -25,9 +25,15 @@ path. If nothing does, the definition fails to load with an error that names the
 and says ``input '<key>' is unresolved: declared as a root input but no file at
 <path>.`` A root input that no step reads is not checked. ``dagger`` does not read the
 file when the definition loads, so any check of its format or columns is the job of
-the function that returns the mapping. After a build, a change to a root input's
-contents makes the steps that read it stale. A step cannot produce a key that is a
-root input; the ``Pipeline`` refuses such an output.
+the function that returns the mapping. In the alpha every step runs on every build
+(see :ref:`what_the_alpha_does`); once a step can be up to date, a change to a root
+input's contents will put the steps that read it out of date. A step cannot produce a key
+that is a root input, or an output at a root input's file or at a folder that holds one,
+so that no step's declared output can overwrite or replace a root input; the ``Pipeline``
+refuses such an output, also for a task added with
+:meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`. A command can still write
+files that it does not declare, so this does not stop a command from changing a root
+input.
 
 Call any function that returns the mapping inside the definition's ``pipeline()``
 function, not at the top level of the definition's module. In a run through Jobmon, the
@@ -144,7 +150,7 @@ All problems are reported together, grouped by location, as one
 :class:`~vivarium.dagger.frontend.root_inputs.LocationInputError` that names each
 file's expected path. Because the check runs when the pipeline is defined, one location
 whose data has not arrived means the pipeline cannot be defined, so nothing can be
-built or previewed until its data is delivered or the location is removed from the
+built or planned until its data is delivered or the location is removed from the
 list.
 
 Reading a file in a step
@@ -162,13 +168,13 @@ Worked example
 This example is illustrative: the location name and the numbers are made up. The
 inputs root holds one location's coverage file:
 
-.. literalinclude:: ../../tests/frontend/location_inputs_example/inputs/example_location/primary/coverage.csv
+.. literalinclude:: ../../../tests/frontend/location_inputs_example/inputs/example_location/primary/coverage.csv
    :caption: inputs/example_location/primary/coverage.csv
 
 The definition declares the file, checks the location inputs, and adds one step per
 location that reads it:
 
-.. literalinclude:: ../../tests/frontend/location_inputs_example/pipeline.py
+.. literalinclude:: ../../../tests/frontend/location_inputs_example/pipeline.py
    :language: python
    :caption: pipeline.py
 

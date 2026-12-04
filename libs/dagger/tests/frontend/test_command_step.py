@@ -1,7 +1,6 @@
 """Acceptance tests for the command_step frontend (``frontend.command_step``).
 
-Every shell command in these tests uses POSIX sh syntax only, since a command step runs
-under ``/bin/sh``.
+A command step runs under bash with ``pipefail`` set.
 """
 
 import os
@@ -23,10 +22,10 @@ from vivarium.dagger.backend.build import run_command
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.cli import dagger
-from vivarium.dagger.frontend import PipelineError, StepFailed, preview, run
+from vivarium.dagger.frontend import PipelineError, StepFailed, plan, run
 from vivarium.dagger.frontend.builder import Pipeline, _PipelineSnapshot, freeze
 from vivarium.dagger.frontend.command_step import command_step
-from vivarium.dagger.frontend.execution import _preview, _run
+from vivarium.dagger.frontend.execution import _plan, _run
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.harness import Perturbed, with_stable_code_id
 
@@ -299,7 +298,7 @@ def _copy_pipeline(tmp_path: Path, command: str) -> Pipeline:
 
 
 def _keyed_copy(tmp_path: Path, command: str) -> _PipelineSnapshot:
-    """Return the step of :func:`_copy_pipeline` added with the step method, frozen with a stable code identity, so a preview names its files by key."""
+    """Return the step of :func:`_copy_pipeline` added with the step method, frozen with a stable code identity, so a plan names its files by key."""
     source = tmp_path / "supplied" / "source.txt"
     if not source.exists():
         source.parent.mkdir(parents=True)
@@ -591,7 +590,7 @@ def test_two_outputs_at_one_path_are_refused_naming_both(
 def test_the_same_key_as_input_and_output_is_refused_before_any_registry_lookup(
     tmp_path: Path,
 ) -> None:
-    """One key in both inputs and outputs raises ValueError, not WiringError and not a pytask cycle at build time, even when the key has no producer, naming the input and the output with their keys and saying a step cannot read and write the same artifact, and nothing is registered."""
+    """One key in both inputs and outputs raises ValueError, not WiringError and not a pytask cycle at build time, even when the key has no producer, naming the input and the output with their keys and saying a step cannot read and write the same file, and nothing is registered."""
     # 'shared.csv' has no producer and is no root input, so resolving it would raise
     # WiringError; pytest.raises(ValueError) does not catch a WiringError.
     message = _refused(
@@ -1030,12 +1029,12 @@ def test_the_command_does_not_run_when_an_output_directory_cannot_be_created(
     assert not marker.exists()
 
 
-def test_the_command_runs_under_bin_sh(tmp_path: Path) -> None:
-    """A command that writes "$0" to its output writes /bin/sh."""
+def test_the_command_runs_under_bin_bash(tmp_path: Path) -> None:
+    """A command that writes "$0" to its output writes /bin/bash."""
     pipeline, product = _one_step(tmp_path, 'printf %s "$0" > {out}')
 
     assert run(pipeline) == {"step": TaskOutcome.SUCCESS}
-    assert product.read_text() == "/bin/sh"
+    assert product.read_text() == "/bin/bash"
 
 
 def test_the_command_runs_in_the_working_directory_of_the_process(
@@ -1092,7 +1091,7 @@ def test_outputs_from_an_earlier_run_are_not_removed_before_the_command_runs(
 ) -> None:
     """A command that appends a line to its output, run on two builds, leaves two lines in the output."""
     for _ in range(2):
-        # The step's code identity is always stale, so it runs on each build.
+        # The step's code identity is always out of date, so it runs on each build.
         pipeline, product = _one_step(tmp_path, "echo again >> {out}")
         assert run(pipeline) == {"step": TaskOutcome.SUCCESS}
 
@@ -1177,7 +1176,7 @@ def test_a_command_that_writes_no_declared_output_fails_the_step_naming_it(
     assert not product.exists()
 
 
-# Preview and skipping
+# Plan and skipping
 
 
 def test_a_second_build_of_an_unchanged_command_step_is_skipped(tmp_path: Path) -> None:
@@ -1190,26 +1189,26 @@ def test_a_second_build_of_an_unchanged_command_step_is_skipped(tmp_path: Path) 
     assert result == {"copy": TaskOutcome.SKIP_UNCHANGED}
 
 
-def test_a_changed_command_makes_preview_report_the_command_of_the_step(
+def test_a_changed_command_makes_plan_report_the_command_of_the_step(
     tmp_path: Path,
 ) -> None:
-    """With a stable code identity, after a successful run a changed command text makes preview() report that the step would run with "command of '<step>'" among its reasons."""
+    """With a stable code identity, after a successful run a changed command text makes plan() report that the step would run with "command of '<step>'" among its reasons."""
     command = "cp {source} {target}"
     assert run(_copy_pipeline(tmp_path, command)) == {"copy": TaskOutcome.SUCCESS}
 
-    [step] = preview(_copy_pipeline(tmp_path, "cp -p {source} {target}"))
+    [step] = plan(_copy_pipeline(tmp_path, "cp -p {source} {target}"))
 
     assert step.would_run
     assert "command of 'copy'" in [reason.node for reason in step.reasons], step.reasons
 
 
-def test_a_changed_input_file_makes_preview_report_the_input_file(tmp_path: Path) -> None:
-    """With a stable code identity, after a successful run a changed root input file makes preview() report that the step would run with "file '<key>'" among its reasons."""
+def test_a_changed_input_file_makes_plan_report_the_input_file(tmp_path: Path) -> None:
+    """With a stable code identity, after a successful run a changed root input file makes plan() report that the step would run with "file '<key>'" among its reasons."""
     command = "cp {source} {target}"
     assert _run(_keyed_copy(tmp_path, command)) == {"copy": TaskOutcome.SUCCESS}
 
     with Perturbed(tmp_path / "supplied" / "source.txt", b"2\n"):
-        [step] = _preview(_keyed_copy(tmp_path, command))
+        [step] = _plan(_keyed_copy(tmp_path, command))
 
     assert step.would_run
     nodes = [reason.node for reason in step.reasons]
@@ -1362,3 +1361,17 @@ def test_python_command_python_chain_runs_through_run_with_the_right_final_outpu
     assert result == dict.fromkeys(["people", "adults", "total"], TaskOutcome.SUCCESS)
     total = pd.read_csv(registry.path_for("total.csv"))
     assert total["total_age"].tolist() == [34 + 56]
+
+
+# --- Messages (MIC-7848) ---
+
+
+def test_command_step_called_directly_keeps_its_own_prefix(tmp_path: Path) -> None:
+    """command_step() called directly with no name and two outputs still raises a message starting 'command_step:'."""
+    registry = FileRegistry(tmp_path / "out", "run1")
+
+    with pytest.raises(ValueError) as info:
+        command_step("touch {a} {b}", outputs={"a": "a.csv", "b": "b.csv"}, registry=registry)
+
+    message = str(info.value)
+    assert message.startswith("command_step:"), message

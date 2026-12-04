@@ -14,15 +14,16 @@ The task's ``run`` is a :class:`PythonStepRun`, a data-only object rather than a
 closure, so the same step can be rebuilt in another process from the target's
 import reference (:func:`target_reference`) and the output suffix or suffixes.
 
-Code identity defaults to always-stale: a per-target code fingerprint is deferred,
+Code identity defaults to always out of date: a per-target code fingerprint is deferred,
 so in this cut a step re-runs on every build.
 """
 
 import importlib
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any, cast
 
 import pandas as pd
@@ -31,6 +32,7 @@ from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileKey, FileRegistry, WiringError
 from vivarium.dagger.frontend.command_step import (
     _check_names,
+    _check_nested,
     _check_paths,
     _check_shared_keys,
     _no_output,
@@ -330,11 +332,21 @@ def resolve_reference(reference: str) -> Callable[..., Any]:
     AttributeError
         If the module has no object at the qualified name.
     """
+    module_name, qualname = _split_reference(reference)
+    return _lookup_qualname(importlib.import_module(module_name), qualname)
+
+
+def _split_reference(reference: str) -> tuple[str, str]:
+    """Return ``reference``'s module name and qualified name; reject any other form."""
     parts = reference.split(":")
     if len(parts) != 2 or not all(parts):
         raise ValueError(f"Reference {reference!r} is not of the form 'module:qualname'.")
-    module_name, qualname = parts
-    found: Any = importlib.import_module(module_name)
+    return parts[0], parts[1]
+
+
+def _lookup_qualname(module: ModuleType, qualname: str) -> Callable[..., Any]:
+    """Return the object at the dotted ``qualname`` in the imported ``module``."""
+    found: Any = module
     for attribute in qualname.split("."):
         found = getattr(found, attribute)
     return cast(Callable[..., Any], found)
@@ -375,7 +387,7 @@ def python_step(
         reserved name ``__output__``. The mapping must have at least one entry. Each
         output's parent directory is created when the step runs.
     registry
-        The producer/consumer registry that resolves keys to shared nodes.
+        The producer/consumer registry that resolves file keys to nodes.
     resources
         Jobmon-shaped compute resources, carried on the task for the cluster
         bridge to read later.
@@ -391,26 +403,44 @@ def python_step(
         name's suffix), whose outputs are the registry's node for ``outputs`` under
         ``"__output__"``, or for each mapped key under its name, and whose inputs are the
         resolved nodes, ready to collect into a list and hand to ``build`` or
-        ``preview``.
+        ``plan``.
 
     Raises
     ------
     vivarium.dagger.backend.wiring.WiringError
         If an input key resolves to no producer and no root input, or an ``outputs``
-        key is a declared root input or resolves to the path of a different key that
-        is already registered. The message starts with ``Step '<name>':``, followed by
-        the registry's message, which names the file key. Raised before any key is
+        key is a declared root input, resolves to a path that is not strictly inside
+        the run's output directory, resolves to a declared root input's path or a
+        folder that holds one (with the messages of
+        :meth:`~vivarium.dagger.backend.wiring.FileRegistry.check_not_root_input`),
+        resolves to the path of another step's output, or resolves to a path inside
+        another step's output or one that contains it. The message starts with ``Step '<name>':``, followed by the
+        registry's message, which names the file key. Raised before any key is
         registered.
     ValueError
         If an ``outputs`` key has an unsupported suffix (the message names the key, and
         with a mapping its output name); ``name`` is empty; the mapping is empty; the
         mapping has more than one entry and ``name`` is ``None``; an input name is
         reserved; an output name is not a valid Python identifier, is a Python keyword,
-        is reserved, or is also an input name; two outputs resolve to one path; or an
-        input and an output are one file. The messages for an empty name, an empty
-        mapping with no name, and several outputs with no name start with
-        ``python_step:``; every other message starts with ``Step '<name>':``. Every one
-        of these is raised before anything is registered.
+        is reserved, or is also an input name; two outputs resolve to one path; one
+        output's path is inside another's (the message names both and says one output
+        cannot hold another); or an input and an output are one file. The messages for
+        an empty name, an empty mapping with no name, and several outputs with no name
+        start with ``python_step:``; every other message starts with ``Step '<name>':``.
+        Every one of these is raised before anything is registered. Also if ``target``
+        cannot be called with the input names as keyword arguments, as
+        :meth:`inspect.Signature.bind` decides: an input name that is not a parameter of
+        ``target``, or a required parameter that no input gives. The message starts
+        with ``Step '<name>':`` and names ``target``, the parameter, and the input names.
+        A target whose signature :func:`inspect.signature` cannot read is not checked.
+        A decorated target is checked against the signature of the wrapper that the step
+        calls, not the function it wraps, so a wrapper that takes ``**kwargs`` accepts
+        any input names, and a wrapper without a readable signature, such as
+        :func:`functools.lru_cache`'s, is not checked.
+        This check comes after the checks of the step's name, input and output names,
+        suffixes and shared keys, and after the inputs are resolved, so those errors
+        take precedence. It comes before the outputs are checked against the registry
+        and registered.
     """
     if isinstance(outputs, Mapping):
         return _compile_outputs(target, inputs, dict(outputs), registry, resources, name)
@@ -425,11 +455,15 @@ def python_step(
             raise _reserved_name(task_name, param, "inputs")
     try:
         dependencies = {param: registry.resolve_input(key) for param, key in inputs.items()}
+    except WiringError as error:
+        raise WiringError(f"Step {task_name!r}: {error}") from None
+    _check_signature(task_name, target, inputs)
+    try:
         node = registry.register_output(outputs)
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=run,
@@ -438,6 +472,30 @@ def python_step(
         resources={} if resources is None else resources,
         env=None,
     )
+
+
+def _check_signature(
+    task_name: str, target: Callable[..., Any], input_names: Iterable[str]
+) -> None:
+    """Raise ValueError if ``target`` cannot take ``input_names`` as keyword arguments."""
+    names = list(input_names)
+    try:
+        signature = inspect.signature(target, follow_wrapped=False)
+    except (ValueError, TypeError):
+        # Some builtins and C callables have no readable signature; leave them to run.
+        return
+    try:
+        signature.bind(**dict.fromkeys(names))
+    except TypeError as error:
+        listed = (
+            f"The step's inputs are {_joined([repr(name) for name in names])}."
+            if names
+            else "The step has no inputs."
+        )
+        raise ValueError(
+            f"Step {task_name!r}: target {_label(target)} cannot take the step's inputs "
+            f"as keyword arguments: {error}. {listed}"
+        ) from None
 
 
 def _compile_outputs(
@@ -469,14 +527,16 @@ def _compile_outputs(
         raise WiringError(f"Step {task_name!r}: {error}") from None
     output_paths = {output: registry.path_for(key) for output, key in outputs.items()}
     _check_paths(task_name, input_keys, dependencies, outputs, output_paths)
+    _check_signature(task_name, target, input_keys)
     try:
         for key in outputs.values():
             registry.check_output(key)
+        _check_nested(task_name, outputs, output_paths)
         nodes = {output: registry.register_output(key) for output, key in outputs.items()}
     except WiringError as error:
         raise WiringError(f"Step {task_name!r}: {error}") from None
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=task_name,
         run=PythonStepRun(target, suffixes),

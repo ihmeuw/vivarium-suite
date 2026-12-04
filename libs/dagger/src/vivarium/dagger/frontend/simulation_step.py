@@ -19,8 +19,8 @@ step fails, the previous complete run stays in the run directory, and the partia
 stays in the scratch directory until the step runs again.
 
 The command, including every option and path, is hashed with the step, so a changed
-option marks the step stale. The spec and branches files are declared inputs, so an edit
-to either marks it stale too. Code identity defaults to always-stale, as for
+option marks the step out of date. The spec and branches files are declared inputs, so an edit
+to either marks it out of date too. Code identity defaults to always out of date, as for
 :func:`~vivarium.dagger.frontend.python_step.python_step`, so in this cut a simulation
 step re-runs on every build.
 """
@@ -29,6 +29,7 @@ import difflib
 import hashlib
 import shlex
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,9 @@ _RUN_OUTPUT = "__run__"
 _SCRATCH_SUFFIX = ".psimulate"
 """Appended to the run directory's name to give the scratch directory psimulate writes to."""
 
+_WORKER_LOGS = "*/*/logs/*/worker_logs"
+"""psimulate's layout for its workers' logs under the scratch directory."""
+
 _VALUE_OPTIONS = frozenset(
     {
         "backup_freq",
@@ -100,8 +104,8 @@ def simulation_step(
     branches: Path | str,
     outputs: FileKey,
     registry: FileRegistry,
-    env: str,
     options: Mapping[str, str | int | float | bool],
+    env: str | None = None,
     artifact: FileKey | None = None,
     resources: dict[str, Any] | None = None,
     name: str | None = None,
@@ -126,7 +130,7 @@ def simulation_step(
     Every path in the command is absolute, and every value is shell-quoted. The command
     names the check's script as ``"$DAGGER_COLLECT_SIMULATION"``, which dagger sets when
     it runs the step, and ends with a comment that holds a hash of the script, so an edit
-    to the check changes the command and the step is stale. Run outside dagger, without
+    to the check changes the command and the step is out of date. Run outside dagger, without
     that variable, the command stops with a message that names it.
 
     Parameters
@@ -147,12 +151,12 @@ def simulation_step(
         ``metadata/`` and ``logs/``. It is replaced on every run of the step, so no other
         step may write under it.
     registry
-        The producer/consumer registry that resolves keys to shared nodes.
+        The producer/consumer registry that resolves file keys to nodes.
     env
         The environment psimulate runs in: a conda env or venv name, or a path to its
         prefix. It must have ``vivarium-psimulate`` installed with its ``cluster`` extra.
-        Resolved when the pipeline is built or previewed, not here. Pass ``sys.prefix``
-        to run psimulate in the pipeline's own environment.
+        Resolved when the pipeline is built or planned, not here. ``None`` is the
+        pipeline's own environment, ``sys.prefix``.
     options
         The options of ``psimulate run``, keyed by long option name with ``_`` for
         ``-``, such as ``peak_memory`` for ``--peak-memory``. ``project`` is required.
@@ -179,7 +183,7 @@ def simulation_step(
     Returns
     -------
         One :class:`~vivarium.dagger.backend.task.Task` whose ``run`` is the command,
-        whose ``env`` is ``env``, whose ``resources`` are ``resources`` or ``{}``, whose
+        whose ``env`` is ``env`` or, for ``None``, ``sys.prefix``, whose ``resources`` are ``resources`` or ``{}``, whose
         inputs are the file nodes of ``spec`` under ``"__spec__"`` and of ``branches``
         under ``"__branches__"`` and, when ``artifact`` is given, the node the registry
         resolves it to under ``"__artifact__"``, and whose one output, under
@@ -191,20 +195,21 @@ def simulation_step(
     ------
     vivarium.dagger.backend.wiring.WiringError
         If ``artifact`` resolves to no producer and no root input, or ``outputs`` is a
-        declared root input, resolves to the path of a different registered key, or is
-        already registered as a file output. The message starts with
-        ``Step '<name>':``, followed by the registry's message, which names the artifact
-        key.
+        declared root input, resolves to a declared root input's path or a folder that
+        holds one (with the messages of
+        :meth:`~vivarium.dagger.backend.wiring.FileRegistry.check_not_root_input`),
+        resolves to the path of another step's output, is already registered as a file
+        output, resolves to a path that is not strictly
+        inside the registry's run output directory (such as ``.``, ``..`` or an absolute
+        path outside it), or is inside another registered output or contains one, since
+        the step replaces that directory on every run. The message starts with
+        ``Step '<name>':``, followed by the registry's message, which names the key.
     ValueError
-        Raised before anything is registered, with a message that starts with
-        ``Step '<name>':``, if:
+        If ``name`` is empty, with the message ``simulation_step: name must be a
+        non-empty string, got ''.`` Also raised before anything is registered, with a
+        message that starts with ``Step '<name>':``, if:
 
-        - ``name`` or ``env`` is empty, or ``outputs`` is empty or ends in ``/``;
-        - ``outputs`` resolves to a path that is not strictly inside the registry's
-          output directory, such as ``.``, ``..`` or an absolute path outside it, since
-          the step replaces that directory on every run; the message names ``outputs``
-          and the output directory, and says that ``outputs`` must name a directory
-          under the output directory;
+        - ``env`` is an empty string, or ``outputs`` is empty or ends in ``/``;
         - ``spec`` or ``branches`` does not exist or is not a file (the message names
           the path);
         - ``options`` has no ``project`` key;
@@ -222,6 +227,8 @@ def simulation_step(
           ``slack_tag`` is given without ``slack_channel``, which psimulate refuses; the
           message names the keys.
     """
+    if name is not None and not name:
+        raise ValueError(f"simulation_step: name must be a non-empty string, got {name!r}.")
     step = outputs if name is None else name
     if not outputs or outputs.endswith("/"):
         raise ValueError(
@@ -229,17 +236,12 @@ def simulation_step(
             f"in '/', got {outputs!r}."
         )
     run_dir = registry.path_for(outputs)
-    output_dir = registry.path_for(".")
-    if output_dir not in run_dir.parents:
-        raise ValueError(
-            f"Step '{step}': the outputs key {outputs!r} is not inside the registry's "
-            f"output directory {output_dir}; outputs must name a directory under the output "
-            "directory, since the step replaces that directory on every run."
-        )
-    if not step:
-        raise ValueError(f"Step '{step}': name must be a non-empty string, got {step!r}.")
+    if env is None:
+        env = sys.prefix
     if not env:
-        raise ValueError(f"Step '{step}': env must be a non-empty string, got {env!r}.")
+        raise ValueError(
+            f"Step '{step}': env must be a non-empty string or None, got {env!r}."
+        )
     spec_path = _existing_file(step, "spec", spec)
     branches_path = _existing_file(step, "branches", branches)
     _check_options(step, options)
@@ -259,7 +261,7 @@ def simulation_step(
         raise WiringError(f"Step {step!r}: {error}") from None
     command = _psimulate_command(spec_path, branches_path, artifact_path, run_dir, options)
     # TODO(MIC-7760): let a step declare an opt-in code fingerprint so it can skip
-    # when its code is unchanged; until then code_id defaults to always-stale.
+    # when its code is unchanged; until then code_id defaults to always out of date.
     return Task(
         name=step,
         run=command,
@@ -319,6 +321,13 @@ def describe_simulation_failure(task: Task, error: BaseException) -> str | None:
         directory> was kept.`` when the run directory holds its sentinel, and ``There
         was no previous run.`` otherwise.
 
+        When exactly one directory in the scratch directory matches psimulate's layout
+        for its workers' logs, ``<model>/<timestamp>/logs/<launch>/worker_logs``, the
+        description names it: the check's message is followed by ``psimulate's worker
+        logs are in <directory>.``, and in the two forms above ``psimulate's logs are
+        under <scratch>`` reads ``psimulate's worker logs are in <directory>``. No log
+        file is read.
+
         ``None`` for a task that is not a simulation step, and for a simulation step
         whose command did not run.
     """
@@ -331,23 +340,30 @@ def describe_simulation_failure(task: Task, error: BaseException) -> str | None:
     if run_dir is None:
         return None
     scratch = _scratch_for(run_dir)
+    worker_logs = _worker_logs(scratch)
     try:
         message = (scratch / _MESSAGE_FILE).read_text(encoding="utf-8").strip()
     except (OSError, ValueError):
         message = ""
     if message:
-        return message
+        if worker_logs is None:
+            return message
+        return f"{message} psimulate's worker logs are in {worker_logs}."
+    if worker_logs is None:
+        logs = f"psimulate's logs are under {scratch}"
+    else:
+        logs = f"psimulate's worker logs are in {worker_logs}"
     previous = previous_run_sentence(run_dir, has_complete_run(run_dir))
     if isinstance(error, subprocess.CalledProcessError):
         exit_status = describe_exit(error.returncode)
         return (
             f"the simulation step's command failed ({exit_status}) before writing a "
-            "message; its output is in pytask's report for the step, and psimulate's "
-            f"logs are under {scratch}. {previous}"
+            f"message; its output is in pytask's report for the step, and {logs}. "
+            f"{previous}"
         )
     return (
         "the simulation step's command failed before writing a message; its output is "
-        f"in the step's report, and psimulate's logs are under {scratch}. {previous}"
+        f"in the step's report, and {logs}. {previous}"
     )
 
 
@@ -456,6 +472,15 @@ def _collect_script_hash() -> str:
 def _scratch_for(run_dir: Path) -> Path:
     """Return the scratch directory psimulate writes to, beside ``run_dir``."""
     return run_dir.with_name(run_dir.name + _SCRATCH_SUFFIX)
+
+
+def _worker_logs(scratch: Path) -> Path | None:
+    """Return the worker_logs directory under ``scratch`` if exactly one matches."""
+    try:
+        found = [path for path in scratch.glob(_WORKER_LOGS) if path.is_dir()]
+    except OSError:
+        return None
+    return found[0] if len(found) == 1 else None
 
 
 def _existing_file(step: str, label: str, path: Path | str) -> Path:

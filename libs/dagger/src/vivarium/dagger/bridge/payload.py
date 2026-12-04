@@ -45,9 +45,10 @@ class PythonPayload(TypedDict):
     sys_path: list[str]
     """The import root of the target's module, the directory that its dotted name
     imports from, as the only entry; empty when the module has no file. The node runner
-    appends it to ``sys.path`` while the step runs, so a step function defined in a
-    pipeline definition file that was loaded by path imports on the node without
-    ``PYTHONPATH``."""
+    puts it at the front of ``sys.path`` while the step runs, unless it is already there,
+    so a step function defined in a pipeline definition file that was loaded by path
+    imports on the node without ``PYTHONPATH``, from the same file as on the
+    controller."""
     suffix: str | dict[str, str]
     """The output suffix, which names the save format (``.parquet`` or ``.csv``), or, for
     a step whose ``outputs`` is a mapping, each output name mapped to its suffix."""

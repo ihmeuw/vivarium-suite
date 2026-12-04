@@ -3,6 +3,7 @@
 import dataclasses
 import functools
 import importlib
+import inspect
 import json
 import re
 import subprocess
@@ -18,6 +19,7 @@ from pytask import PathNode, PNode, TaskOutcome
 from vivarium.dagger.backend.build import build, outcomes
 from vivarium.dagger.backend.task import Task
 from vivarium.dagger.backend.wiring import FileRegistry, WiringError
+from vivarium.dagger.frontend.builder import Pipeline, freeze
 from vivarium.dagger.frontend.python_step import (
     PythonStepRun,
     python_step,
@@ -587,25 +589,25 @@ def test_the_step_name_prefix_defaults_to_the_outputs_key(tmp_path: Path) -> Non
     assert message.startswith("Step 'out.parquet': "), message
 
 
-def _returns_a_dict() -> Any:
-    """Return a dict where a DataFrame is expected."""
-    return {"value": [1]}
+def _returns_a_list() -> Any:
+    """Return a list where a DataFrame is expected."""
+    return [1, 2]
 
 
 def test_a_target_that_returns_another_type_gets_no_missing_return_hint(
     tmp_path: Path,
 ) -> None:
-    """A target that returns a dict fails naming dict, without the missing-return hint that only None gets."""
+    """A target that returns a list fails naming list, without the missing-return hint that only None gets."""
     reg = FileRegistry(tmp_path / "out", "run1")
     step_run = python_step(
-        _returns_a_dict, inputs={}, outputs="out.parquet", registry=reg
+        _returns_a_list, inputs={}, outputs="out.parquet", registry=reg
     ).run
     assert isinstance(step_run, PythonStepRun)
 
     with pytest.raises(TypeError) as info:
         step_run(__output__=tmp_path / "direct.parquet")
 
-    assert "returned dict" in str(info.value)
+    assert "returned list" in str(info.value)
     assert "missing return" not in str(info.value)
 
 
@@ -1195,3 +1197,222 @@ def test_a_mapping_run_rejects_an_empty_mapping_or_an_unsupported_suffix(
         PythonStepRun(_split, suffix)
 
     assert str(info.value) == message
+
+
+# --- Messages (MIC-7848) ---
+
+
+def test_python_step_called_directly_keeps_its_own_prefix(tmp_path: Path) -> None:
+    """python_step() called directly with no name and a two-entry outputs mapping still raises a message starting 'python_step:'."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+
+    with pytest.raises(ValueError) as info:
+        python_step(_split, inputs={}, outputs=_SPLIT, registry=reg)
+
+    message = str(info.value)
+    assert message.startswith("python_step:"), message
+
+
+# A target that returns a list, and an unresolved input of a mapping step
+
+
+def test_a_single_output_target_that_returns_a_list_gets_no_hint(tmp_path: Path) -> None:
+    """PythonStepRun of the module-level target _returns_a_list, which returns [1, 2], with the single output suffix '.parquet', called with __output__=tmp_path / 'direct.parquet', raises TypeError whose message is exactly "Python step target _returns_a_list returned list; a python step must return a pandas DataFrame." and writes no file at that path."""
+    output = tmp_path / "direct.parquet"
+    step_run = PythonStepRun(_returns_a_list, ".parquet")
+
+    with pytest.raises(TypeError) as info:
+        step_run(__output__=output)
+
+    assert str(info.value) == (
+        "Python step target _returns_a_list returned list; a python step must return a "
+        "pandas DataFrame."
+    )
+    assert not output.exists()
+
+
+def test_an_unresolved_input_of_a_mapping_step_names_the_step_and_registers_no_key(
+    tmp_path: Path,
+) -> None:
+    """python_step(_split, inputs={'src': 'missing.csv'}, outputs=_SPLIT, registry=FileRegistry(tmp_path / 'out', 'run1'), name='split') raises WiringError whose message starts "Step 'split': input 'missing.csv' is unresolved", and neither output key of _SPLIT is registered afterwards."""
+    reg = FileRegistry(tmp_path / "out", "run1")
+
+    with pytest.raises(WiringError) as info:
+        python_step(
+            _split, inputs={"src": "missing.csv"}, outputs=_SPLIT, registry=reg, name="split"
+        )
+
+    message = str(info.value)
+    assert message.startswith("Step 'split': input 'missing.csv' is unresolved"), message
+    _assert_unregistered(reg, *_SPLIT.values())
+
+
+# --- The target's signature is checked when the step is added (MIC-7878) ---
+
+
+def _read_population_and_deaths(population: Path, deaths: Path | None = None) -> pd.DataFrame:
+    """Read the population input; the deaths input is optional and unused."""
+    return pd.read_parquet(population)
+
+
+def _any_inputs(**inputs: Path) -> pd.DataFrame:
+    """Take any inputs by name and return the fixed frame."""
+    return _constant()
+
+
+def _feeding_one_input(
+    func: Callable[..., pd.DataFrame],
+) -> Callable[..., pd.DataFrame]:
+    """Wrap ``func`` with ``functools.wraps`` so it takes one input under any name and passes it as the first argument."""
+
+    @functools.wraps(func)
+    def wrapper(**inputs: Path) -> pd.DataFrame:
+        [path] = inputs.values()
+        return func(path)
+
+    return wrapper
+
+
+class _NoSignature:
+    """Stand in for a callable whose signature inspect.signature cannot read."""
+
+    @property
+    def __signature__(self) -> Any:
+        """Raise ValueError, as inspect.signature does for a callable it cannot read."""
+        raise ValueError("no signature can be read")
+
+    def __call__(self, **inputs: Path) -> pd.DataFrame:
+        """Return the fixed frame, whatever the inputs."""
+        return _constant()
+
+
+def _sourced_registry(tmp_path: Path) -> FileRegistry:
+    """Return a registry with the root inputs 'pop' and 'dead', each an existing file."""
+    pop, dead = tmp_path / "pop.parquet", tmp_path / "dead.parquet"
+    _population().to_parquet(pop)
+    _deaths().to_parquet(dead)
+    return FileRegistry(tmp_path / "out", "run1", root_inputs={"pop": pop, "dead": dead})
+
+
+def test_an_input_name_that_is_not_a_parameter_of_the_target_is_refused_and_registers_nothing(
+    tmp_path: Path,
+) -> None:
+    """A python step whose input name is not a parameter of its target (a misspelling) raises ValueError when it is added; the message starts with the step's name and names the target and the parameter, and the step's output key is not registered."""
+    reg = _sourced_registry(tmp_path)
+
+    with pytest.raises(ValueError) as info:
+        python_step(
+            _read_population_and_deaths,
+            inputs={"population": "pop", "deths": "dead"},
+            outputs="out.parquet",
+            registry=reg,
+        )
+
+    message = str(info.value)
+    assert message.startswith("Step 'out.parquet': "), message
+    assert "_read_population_and_deaths" in message, message
+    assert "got an unexpected keyword argument 'deths'" in message, message
+    assert "'population'" in message, message  # the input names are listed
+    with pytest.raises(WiringError):
+        reg.resolve_input("out.parquet")
+
+
+def test_a_required_parameter_that_no_input_gives_is_refused(tmp_path: Path) -> None:
+    """A python step whose target has a required parameter that none of the inputs gives raises ValueError when it is added, naming the step, the target and the missing parameter."""
+    reg = _sourced_registry(tmp_path)
+
+    with pytest.raises(ValueError) as info:
+        python_step(
+            _read_population_and_deaths,
+            inputs={"deaths": "dead"},
+            outputs="out.parquet",
+            registry=reg,
+            name="count",
+        )
+
+    message = str(info.value)
+    assert message.startswith("Step 'count': "), message
+    assert "_read_population_and_deaths" in message, message
+    assert "missing a required argument: 'population'" in message, message
+    assert "'deaths'" in message, message  # the input names are listed
+    with pytest.raises(WiringError):
+        reg.resolve_input("out.parquet")
+
+
+def test_targets_with_kwargs_defaults_or_a_partial_are_accepted(tmp_path: Path) -> None:
+    """A target that takes **kwargs, a target whose extra parameters have defaults, a functools.partial that binds one parameter, and a functools.wraps wrapper that takes **kwargs over a function that would refuse the inputs are each accepted with inputs that bind to the object the step calls."""
+    reg = _sourced_registry(tmp_path)
+    # The partial binds 'population' by position, so only 'deaths' is left to give.
+    bound = functools.partial(_read_population_and_deaths, tmp_path / "pop.parquet")
+    # The wrapper takes any one input; the function it wraps has no parameter 'anything'.
+    wrapped = _feeding_one_input(_read_population_and_deaths)
+    accepted: dict[str, tuple[Callable[..., Any], dict[str, str]]] = {
+        "kwargs.parquet": (_any_inputs, {"anything": "pop"}),
+        "defaults.parquet": (_read_population_and_deaths, {"population": "pop"}),
+        "partial.parquet": (bound, {"deaths": "dead"}),
+        "wrapped.parquet": (wrapped, {"anything": "pop"}),
+    }
+
+    for key, (target, inputs) in accepted.items():
+        task = python_step(target, inputs=inputs, outputs=key, registry=reg)
+
+        [product] = list(task.outputs.values())
+        assert product is reg.resolve_input(key), key
+
+
+def test_a_target_whose_signature_cannot_be_read_is_not_checked(tmp_path: Path) -> None:
+    """A target whose signature inspect.signature cannot read (it raises ValueError) is accepted, whatever the input names."""
+    reg = _sourced_registry(tmp_path)
+    target = _NoSignature()
+    with pytest.raises(ValueError):
+        inspect.signature(target)  # the stand-in is unreadable, as the case needs
+
+    task = python_step(
+        target, inputs={"popultion": "pop"}, outputs="out.parquet", registry=reg
+    )
+
+    [product] = list(task.outputs.values())
+    assert product is reg.resolve_input("out.parquet")
+
+
+def test_a_step_with_several_outputs_checks_its_target_too(tmp_path: Path) -> None:
+    """A python step whose outputs is a mapping and whose input name is not a parameter of its target raises ValueError when it is added, and none of its output keys is registered."""
+    reg = _sourced_registry(tmp_path)
+
+    with pytest.raises(ValueError) as info:
+        python_step(
+            _split, inputs={"popultion": "pop"}, outputs=_SPLIT, registry=reg, name="split"
+        )
+
+    message = str(info.value)
+    assert message.startswith("Step 'split': "), message
+    assert "_split" in message, message
+    assert "got an unexpected keyword argument 'popultion'" in message, message
+    for key in _SPLIT.values():
+        with pytest.raises(WiringError):
+            reg.resolve_input(key)
+
+
+def test_add_python_step_refuses_a_target_that_cannot_take_the_inputs(tmp_path: Path) -> None:
+    """Pipeline.add_python_step with an input name that is not a parameter of the target raises ValueError naming the step and the parameter, and the pipeline has no step of that name afterwards."""
+    source = tmp_path / "pop.parquet"
+    _population().to_parquet(source)
+    p = Pipeline(
+        tmp_path / "out", "run1", root_inputs={"pop": source}, state=tmp_path / "state"
+    )
+
+    with pytest.raises(ValueError) as info:
+        p.add_python_step(
+            _read_population, inputs={"popultion": "pop"}, outputs="x.parquet", name="double"
+        )
+
+    message = str(info.value)
+    assert message.startswith("Step 'double': "), message
+    assert "'population'" in message, message
+    assert "'popultion'" in message, message
+    assert [task.name for task in freeze(p).tasks] == []
+    # The name and the output key are still free, so the corrected step can be added.
+    p.add_python_step(
+        _read_population, inputs={"population": "pop"}, outputs="x.parquet", name="double"
+    )
+    assert [task.name for task in freeze(p).tasks] == ["double"]

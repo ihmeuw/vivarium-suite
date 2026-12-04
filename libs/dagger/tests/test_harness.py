@@ -112,7 +112,7 @@ def test_build_fixture_runs_and_writes_its_outputs(tmp_path: Path) -> None:
 
 
 def test_would_run_reports_the_step_names(tmp_path: Path) -> None:
-    """would_run returns a set of the fixture's step names drawn from a preview."""
+    """would_run returns a set of the fixture's step names drawn from a plan."""
     fx = build_fixture(tmp_path)
 
     assert would_run(fx) == set(fx.steps)
