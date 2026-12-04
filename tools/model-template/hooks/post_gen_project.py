@@ -19,7 +19,7 @@ LATER = "Then run 'make lock-versions' in the new project and commit uv.lock."
 if shutil.which("uv") is None:
     sys.stderr.write(
         "WARNING: uv is not on PATH, so uv.lock was not created. Install uv with\n"
-        "  curl -LsSf https://astral.sh/uv/0.13.6/install.sh | sh\n"
+        "  curl -LsSf https://astral.sh/uv/install.sh | sh\n"
         f"{LATER}\n"
     )
     sys.exit(0)

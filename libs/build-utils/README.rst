@@ -36,7 +36,7 @@ The Make targets install, build and publish with `uv <https://docs.astral.sh/uv/
 ``make build-env``, ``make install``, ``make build-package`` and
 ``make deploy-package-artifactory`` need ``uv`` on your ``PATH``. See
 `installing uv <https://docs.astral.sh/uv/getting-started/installation/>`_. Jenkins
-installs a pinned uv with Astral's install script.
+installs the latest uv with Astral's install script, once per directory (see below).
 
 Monorepo support
 ================
@@ -104,8 +104,13 @@ before.
   path, leaving it empty means no extras. A ``dev`` dependency group is still
   installed, because ``uv sync`` includes it by default.
 - The project is installed as a regular package, not an editable one.
-- Jenkins installs uv at a pinned version and a uv-managed Python. The Python goes
-  in a persistent directory, on the shared filesystem for Slurm builds.
+- Jenkins installs uv and a uv-managed Python in persistent directories, on the
+  shared filesystem for Slurm builds. uv is downloaded once per directory, at the
+  latest release, and Jenkins never updates it. The directory (``UV_BIN_DIR``) is
+  ``/svc-simsci/uv-bin`` on each build node, and
+  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin`` for all Slurm
+  builds. To get a newer uv, delete the directory, and the next build installs the
+  latest release.
 - If ``uv.lock`` has git sources from private repos, pass
   ``uv_git_credentials_id: '<jenkins-credential-id>'`` with a credential that can
   read them. ``uv sync`` then runs with that credential.

@@ -76,6 +76,7 @@ def call(Map config = [:]){
   def task_node
   def conda_env_dir
   def uv_python_dir
+  def uv_bin_dir
   def run_weekly
   conda_env_name_base = "${env.JOB_NAME}-${BUILD_NUMBER}"
 
@@ -242,9 +243,13 @@ def call(Map config = [:]){
             task_node = use_slurm ? 'slurm' : 'matrix-tasks'
             conda_env_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/envs" : "/svc-simsci/envs"
             // A uv venv links to its Python, so Slurm builds need the Python on the shared
-            // filesystem too. Both directories are outside Jenkinsfile.cleanup's sweep, so
+            // filesystem too. These directories are outside Jenkinsfile.cleanup's sweep, so
             // each Python is installed once, not once per build.
             uv_python_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/uv-python" : "/svc-simsci/uv-python"
+            // uv itself goes next to the Pythons, also outside the sweep, so uv is
+            // downloaded once per directory (see install_uv.groovy). Jenkinsfile.cleanup
+            // uses the /svc-simsci path too, so keep the two in step.
+            uv_bin_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin" : "/svc-simsci/uv-bin"
             echo "Resolved task_node: ${task_node}, conda_env_dir: ${conda_env_dir}"
           }
         }
@@ -269,6 +274,7 @@ def call(Map config = [:]){
                     PYTHON_VERSION: pythonVersion,
                     USE_UV_LOCK: use_uv_lock.toString(),
                     UV_PYTHON_INSTALL_DIR: uv_python_dir,
+                    UV_BIN_DIR: uv_bin_dir,
                     ACTIVATE: use_uv_lock ?
                       "source ${env_path}/bin/activate &> /dev/null" :
                       "source /svc-simsci/miniconda3/bin/activate ${env_path} &> /dev/null",

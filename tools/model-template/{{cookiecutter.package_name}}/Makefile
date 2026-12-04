@@ -43,9 +43,10 @@ define validate_make_args
 	done
 endef
 
-# The uv version this repo is tested with. Older versions are refused.
-UV_VERSION := 0.13.6
-UV_INSTALL := curl -LsSf https://astral.sh/uv/$(UV_VERSION)/install.sh | sh
+# The oldest uv this repo is tested with. Older versions are refused, and newer ones
+# are accepted.
+UV_MIN_VERSION := 0.13.6
+UV_INSTALL := curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # Fail with install instructions if uv is missing or too old.
 define require_uv
@@ -55,8 +56,8 @@ define require_uv
 		exit 1; \
 	}
 	@found=$$(uv --version | awk '{print $$2}'); \
-	if [ "$$(printf '%s\n%s\n' "$(UV_VERSION)" "$$found" | sort -V | head -n 1)" != "$(UV_VERSION)" ]; then \
-		echo "Error: uv $$found is older than $(UV_VERSION). Install the newer one with:" >&2; \
+	if [ "$$(printf '%s\n%s\n' "$(UV_MIN_VERSION)" "$$found" | sort -V | head -n 1)" != "$(UV_MIN_VERSION)" ]; then \
+		echo "Error: uv $$found is older than $(UV_MIN_VERSION). Install the newer one with:" >&2; \
 		echo "  $(UV_INSTALL)" >&2; \
 		exit 1; \
 	fi

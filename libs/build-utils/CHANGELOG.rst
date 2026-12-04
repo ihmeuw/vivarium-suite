@@ -1,3 +1,8 @@
+**4.16.1 - 12/04/26**
+
+- Install uv once per fixed directory, and reuse it in later builds. Jenkins
+  installs the latest uv release and no longer pins a uv version
+
 **4.16.0 - 12/02/26**
 
 - Build standalone repos that commit a ``uv.lock`` from that lock. ``reusable_pipeline``
