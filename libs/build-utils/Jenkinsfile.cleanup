@@ -256,22 +256,31 @@ def cleanDirs(cleanupType) {
 
 def manageUvCache() {
     boolean cleanToday = new Date().format('EEEE') == env.UV_CACHE_CLEAN_DAY
-    // Only the cleaning day runs uv; the other days just log the cache size.
-    String uv = cleanToday ? install_uv("${env.WORKSPACE}@tmp/uv") : ''
-    sh """
+    // Find the cache and log its size. The log lines go to stderr, so stdout holds only
+    // the cache directory, and only when it exists.
+    String cacheDir = sh(returnStdout: true, script: """
         set -e
         cache_dir="\${UV_CACHE_DIR:-\${XDG_CACHE_HOME:-\$HOME/.cache}/uv}"
         if [ ! -d "\$cache_dir" ]; then
-            echo "No uv cache at \$cache_dir on \$(hostname)"
+            echo "No uv cache at \$cache_dir on \$(hostname)" >&2
             exit 0
         fi
-        echo "uv cache size on \$(hostname): \$(du -sh "\$cache_dir" | cut -f1) (\$cache_dir)"
-        if [ "${cleanToday}" != "true" ]; then
-            exit 0
-        fi
+        echo "uv cache size on \$(hostname): \$(du -sh "\$cache_dir" | cut -f1) (\$cache_dir)" >&2
+        echo "\$cache_dir"
+    """).trim()
+    // A node without a cache has nothing to clean, so it does not install uv.
+    // Only the cleaning day runs uv. The other days just log the cache size.
+    if (!cacheDir || !cleanToday) {
+        return
+    }
+    // Cleanup reuses the uv that non-Slurm builds keep in /svc-simsci/uv-bin on this
+    // node. This path must match uv_bin_dir in vars/reusable_pipeline.groovy.
+    String uv = install_uv('/svc-simsci/uv-bin')
+    sh """
+        set -e
         # uv waits for builds that are using the cache, so cap the wait: the node stages
         # run in turn, and one stuck stage would hold up the rest.
-        timeout 30m "${uv}" cache clean --cache-dir "\$cache_dir"
-        echo "uv cache size after clean: \$(du -sh "\$cache_dir" 2>/dev/null | cut -f1)"
+        timeout 30m '${uv}' cache clean --cache-dir '${cacheDir}'
+        echo "uv cache size after clean: \$(du -sh '${cacheDir}' 2>/dev/null | cut -f1)"
     """
 }
