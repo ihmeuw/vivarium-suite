@@ -268,14 +268,14 @@ def manageUvCache() {
         echo "uv cache size on \$(hostname): \$(du -sh "\$cache_dir" | cut -f1) (\$cache_dir)" >&2
         echo "\$cache_dir"
     """).trim()
-    // A node without a cache has nothing to clean, so it does not install uv.
+    // A node without a cache has nothing to clean, so it does not need uv.
     // Only the cleaning day runs uv. The other days just log the cache size.
     if (!cacheDir || !cleanToday) {
         return
     }
-    // Cleanup reuses the uv that non-Slurm builds keep in /svc-simsci/uv-bin on this
-    // node. This path must match uv_bin_dir in vars/reusable_pipeline.groovy.
-    String uv = install_uv('/svc-simsci/uv-bin')
+    // Cleanup uses the uv installed by hand in /svc-simsci/uv-bin on this node. This
+    // path must match uv_bin_dir in vars/reusable_pipeline.groovy.
+    String uv = require_uv('/svc-simsci/uv-bin')
     sh """
         set -e
         # uv waits for builds that are using the cache, so cap the wait: the node stages

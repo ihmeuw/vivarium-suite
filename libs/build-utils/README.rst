@@ -104,13 +104,18 @@ before.
   path, leaving it empty means no extras. A ``dev`` dependency group is still
   installed, because ``uv sync`` includes it by default.
 - The project is installed as a regular package, not an editable one.
-- Jenkins installs uv and a uv-managed Python in persistent directories, on the
-  shared filesystem for Slurm builds. uv is downloaded once per directory, at the
-  latest release, and Jenkins never updates it. The directory (``UV_BIN_DIR``) is
-  ``/svc-simsci/uv-bin`` on each build node, and
+- Jenkins uses a uv that is installed by hand, once, in a fixed directory
+  (``UV_BIN_DIR``). The directory is ``/svc-simsci/uv-bin`` on each build node, and
   ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin`` for all Slurm
-  builds. To get a newer uv, delete the directory, and the next build installs the
-  latest release.
+  builds. A build fails with the install command if uv is missing. To install uv, or
+  to replace it with the latest release, run this as ``svc-simsci`` with the
+  directory as ``<dir>``::
+
+      curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=<dir> sh
+
+- uv installs the Pythons itself, in ``/svc-simsci/uv-python`` or, for Slurm builds,
+  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-python``. It skips a
+  Python version that is already there.
 - If ``uv.lock`` has git sources from private repos, pass
   ``uv_git_credentials_id: '<jenkins-credential-id>'`` with a credential that can
   read them. ``uv sync`` then runs with that credential.
