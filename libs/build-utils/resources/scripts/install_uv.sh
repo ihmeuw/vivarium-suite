@@ -18,7 +18,8 @@
 # UV_UNMANAGED_INSTALL makes the install script put uv and uvx in that directory
 # only: it writes no install receipt and does not change PATH. The script then moves
 # uv and uvx into <dir> with a rename, which is atomic, and removes the temporary
-# directory.
+# directory. Before the rename, it removes a <dir>/uv or <dir>/uvx that is not a
+# regular file, such as the package directory that `pip install --target` leaves.
 #
 # The rename lets several builds call the script on one directory at the same time.
 # Each build sees either no uv or a complete one, never a partly written file.
@@ -60,6 +61,15 @@ if [ ! -f "$tmp/uv" ]; then
     echo "The uv install script did not create $tmp/uv" >&2
     exit 1
 fi
+
+# A uv or uvx path that is not a regular file, such as the package directory that
+# `pip install --target` leaves, would make `mv` move the new file into it instead of
+# replacing it. Remove that path, so the rename below puts the new file in its place.
+for name in uv uvx; do
+    if [ -e "$dir/$name" ] && [ ! -f "$dir/$name" ]; then
+        rm -rf "${dir:?}/$name"
+    fi
+done
 
 # Move uvx first, so a build that finds the new uv also finds uvx.
 if [ -f "$tmp/uvx" ]; then

@@ -1,10 +1,10 @@
-"""Tests for the failure and concurrency paths of ``resources/scripts/install_uv.sh``.
+"""Tests for the failure, recovery and concurrency paths of ``scripts/install_uv.sh``.
 
 The script installs uv into a fixed directory once and reuses it on later builds.
 Real Jenkins builds show the normal install and reuse, so these tests cover only what
-a build cannot reproduce on demand: a failed download or install, and two installs
-at the same time. They run the script with a stub ``curl`` on ``PATH``, so nothing
-touches the network.
+a build cannot reproduce on demand: a failed download or install, a directory where
+uv should be, and two installs at the same time. They run the script with a stub
+``curl`` on ``PATH``, so nothing touches the network.
 """
 import os
 import shlex
@@ -227,6 +227,24 @@ class TestFailure:
         assert result.returncode != 0
         assert len(fake_curl.calls()) == 1
         assert sorted(p.name for p in uv_dir.iterdir()) == []
+
+
+class TestRecovery:
+    def test_install_replaces_directory_at_uv_path(
+        self, tmp_path: Path, fake_curl: FakeCurl
+    ) -> None:
+        """A directory at <dir>/uv, as `pip install --target` leaves, is replaced by uv."""
+        uv_dir = tmp_path / "uv-bin"
+        stale = uv_dir / "uv"
+        stale.mkdir(parents=True)
+        (stale / "__init__.py").write_text("")
+        fake_curl.set_mode("ok")
+
+        result = _run(fake_curl, uv_dir)
+
+        assert result.returncode == 0
+        assert (uv_dir / "uv").is_file()
+        assert result.stdout.strip() == STUB_VERSION
 
 
 class TestConcurrency:
