@@ -1,3 +1,9 @@
+**1.2.0 - 12/07/26**
+
+- Remove the deprecated ``--sim-verbosity 0|1|2`` option from ``psimulate run``,
+  ``restart`` and ``expand``. Use ``-s`` instead. Remove ``resolve_sim_verbosity``
+  from ``vivarium.psimulate.cli_options``
+
 **1.1.6 - 12/02/26**
 
 - Read the installed packages with ``importlib.metadata`` in ``pip_env.validate``, so
