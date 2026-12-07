@@ -1,4 +1,4 @@
-**1.2.0 - 12/04/26**
+**1.2.0 - 12/07/26**
 
 - Remove the deprecated ``--sim-verbosity 0|1|2`` option from ``psimulate run``,
   ``restart`` and ``expand``. Use ``-s`` instead. Remove ``resolve_sim_verbosity``
