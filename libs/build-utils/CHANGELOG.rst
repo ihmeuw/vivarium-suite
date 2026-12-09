@@ -1,3 +1,10 @@
+**4.17.0 - 12/09/26**
+
+- Use one uv, installed by hand in a shared directory, instead of downloading a pinned
+  uv in every build.
+  Replace the ``install_uv`` step with ``require_uv``, which fails the build with the
+  install command if uv is missing
+
 **4.16.0 - 12/02/26**
 
 - Build standalone repos that commit a ``uv.lock`` from that lock. ``reusable_pipeline``
