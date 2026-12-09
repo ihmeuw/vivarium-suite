@@ -36,7 +36,7 @@ The Make targets install, build and publish with `uv <https://docs.astral.sh/uv/
 ``make build-env``, ``make install``, ``make build-package`` and
 ``make deploy-package-artifactory`` need ``uv`` on your ``PATH``. See
 `installing uv <https://docs.astral.sh/uv/getting-started/installation/>`_. Jenkins
-installs the latest uv with Astral's install script, once per directory (see below).
+uses a uv that is installed by hand on each build node (see below).
 
 Monorepo support
 ================
