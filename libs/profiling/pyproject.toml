@@ -52,7 +52,7 @@ test = [
 cluster = ["vivarium-cluster-tools[cluster]>=4.8.0"]
 docs = []
 data = [
-    "vivarium-inputs>=5.2.6,<10.0.0",
+    "vivarium-inputs>=10.0.0,<11.0.0",
     "vivarium-profiling[cluster]",
 ]
 interactive = ["vivarium-dependencies[interactive]"]
