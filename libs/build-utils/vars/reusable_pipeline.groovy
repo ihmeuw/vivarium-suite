@@ -242,7 +242,7 @@ def call(Map config = [:]){
             task_node = use_slurm ? 'slurm' : 'matrix-tasks'
             conda_env_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/envs" : "/svc-simsci/envs"
             // A uv venv links to its Python, so Slurm builds need the Python on the shared
-            // filesystem too. These directories are outside Jenkinsfile.cleanup's sweep, so
+            // filesystem too. Both directories are outside Jenkinsfile.cleanup's sweep, so
             // each Python is installed once, not once per build.
             uv_python_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/uv-python" : "/svc-simsci/uv-python"
             echo "Resolved task_node: ${task_node}, conda_env_dir: ${conda_env_dir}"
