@@ -35,14 +35,35 @@ def test_build_perf_log_filename_ignores_partial_array_ids() -> None:
 
 def test_build_perf_log_path_nests_array_task_under_array_job_dir() -> None:
     """With both array ids, the path is root/<array_job_id>/perf.<A>_<a>.<hash>.log."""
+    root = Path("/logs/worker_logs")
+
+    assert (
+        build_perf_log_path(root, TASK_ID, "525", "3")
+        == root / "525" / f"perf.525_3.{TASK_ID}.log"
+    )
 
 
 def test_build_perf_log_path_is_flat_without_array_ids() -> None:
     """With no array ids, the path is root/perf.<hash>.log."""
+    root = Path("/logs/worker_logs")
+
+    assert build_perf_log_path(root, TASK_ID) == root / f"perf.{TASK_ID}.log"
+    assert build_perf_log_path(root, TASK_ID, "", "") == root / f"perf.{TASK_ID}.log"
 
 
-def test_build_perf_log_path_is_flat_with_partial_array_ids() -> None:
+@pytest.mark.parametrize(
+    "array_job_id, array_task_id", [("525", ""), ("", "3")], ids=["job_only", "task_only"]
+)
+def test_build_perf_log_path_is_flat_with_partial_array_ids(
+    array_job_id: str, array_task_id: str
+) -> None:
     """With only one of the two array ids, the path is the flat root/perf.<hash>.log."""
+    root = Path("/logs/worker_logs")
+
+    assert (
+        build_perf_log_path(root, TASK_ID, array_job_id, array_task_id)
+        == root / f"perf.{TASK_ID}.log"
+    )
 
 
 @pytest.fixture()

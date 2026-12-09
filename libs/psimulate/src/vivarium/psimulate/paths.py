@@ -109,7 +109,10 @@ def build_perf_log_path(
     -------
         The path of the worker's perf log.
     """
-    raise NotImplementedError
+    filename = build_perf_log_filename(task_id, array_job_id, array_task_id)
+    if array_job_id and array_task_id:
+        return worker_logging_root / array_job_id / filename
+    return worker_logging_root / filename
 
 
 class InputPaths(NamedTuple):

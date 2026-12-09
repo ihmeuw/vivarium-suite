@@ -1,4 +1,5 @@
 import io
+import json
 from pathlib import Path
 from time import time
 from typing import cast
@@ -10,9 +11,11 @@ from pytest_mock import MockerFixture
 
 from tests.conftest import make_job_parameters
 from vivarium.psimulate.jobs import JobParameters
+from vivarium.psimulate.vipin.perf_counters import CounterSnapshot
 from vivarium.psimulate.worker.vivarium_work_horse import (
     BackupLoadError,
     ParallelSimulation,
+    do_sim_epilogue,
     get_backup,
     get_sim_from_backup,
     remove_backups,
@@ -202,9 +205,74 @@ def test_get_sim_from_backup() -> None:
     assert backup == sim
 
 
-def test_do_sim_epilogue_writes_perf_log_into_array_job_dir(tmp_path: Path) -> None:
+def _run_epilogue(worker_logs: Path) -> JobParameters:
+    """Call ``do_sim_epilogue`` for a job whose worker logs root is ``worker_logs``."""
+    job_parameters = make_job_parameters(
+        input_draw=3,
+        random_seed=7,
+        branch_configuration={"intervention": "base"},
+        worker_logging_root=str(worker_logs),
+    )
+    now = time()
+    event = {"start": now - 120.0, "results_start": now - 30.0, "end": now}
+    exec_time = {"setup_minutes": 0.5, "main_loop_minutes": 1.0}
+    start = CounterSnapshot()
+    end = CounterSnapshot()
+    do_sim_epilogue(start, end, event, exec_time, job_parameters)
+    return job_parameters
+
+
+def _assert_single_perf_record(perf_log: Path, job_parameters: JobParameters) -> None:
+    """The file holds one serialized loguru record whose message is this job's perf data."""
+    lines = perf_log.read_text().splitlines()
+    assert len(lines) == 1
+    message = json.loads(lines[0])["record"]["message"]
+    perf = json.loads(message)
+    assert perf["job_hash"] == job_parameters.task_id
+    assert perf["draw"] == job_parameters.input_draw
+    assert perf["seed"] == job_parameters.random_seed
+
+
+@pytest.fixture()
+def jobmon_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Set the Jobmon env vars the epilogue requires."""
+    monkeypatch.setenv("JOBMON_TASK_ID", "42")
+    monkeypatch.setenv("JOBMON_WORKFLOW_RUN_ID", "1001")
+    return monkeypatch
+
+
+def test_do_sim_epilogue_writes_perf_log_into_array_job_dir(
+    tmp_path: Path, jobmon_env: pytest.MonkeyPatch
+) -> None:
     """With SLURM array env vars set, the perf record lands in worker_logs/<A>/perf.<A>_<a>.<hash>.log, even when <A>/ does not exist yet."""
+    jobmon_env.setenv("SLURM_ARRAY_JOB_ID", "525")
+    jobmon_env.setenv("SLURM_ARRAY_TASK_ID", "3")
+    worker_logs = tmp_path / "worker_logs"
+    worker_logs.mkdir()
+    assert not (worker_logs / "525").exists()
+
+    job_parameters = _run_epilogue(worker_logs)
+
+    perf_log = worker_logs / "525" / f"perf.525_3.{job_parameters.task_id}.log"
+    assert perf_log.is_file()
+    _assert_single_perf_record(perf_log, job_parameters)
+    # Nothing is written to the flat layout.
+    assert [p for p in worker_logs.iterdir() if p.is_file()] == []
 
 
-def test_do_sim_epilogue_writes_flat_perf_log_without_array_ids(tmp_path: Path) -> None:
+def test_do_sim_epilogue_writes_flat_perf_log_without_array_ids(
+    tmp_path: Path, jobmon_env: pytest.MonkeyPatch
+) -> None:
     """Without SLURM array env vars, the perf record lands in worker_logs/perf.<hash>.log."""
+    jobmon_env.delenv("SLURM_ARRAY_JOB_ID", raising=False)
+    jobmon_env.delenv("SLURM_ARRAY_TASK_ID", raising=False)
+    worker_logs = tmp_path / "worker_logs"
+    worker_logs.mkdir()
+
+    job_parameters = _run_epilogue(worker_logs)
+
+    perf_log = worker_logs / f"perf.{job_parameters.task_id}.log"
+    assert perf_log.is_file()
+    _assert_single_perf_record(perf_log, job_parameters)
+    # No job subdirectory is created.
+    assert list(worker_logs.iterdir()) == [perf_log]

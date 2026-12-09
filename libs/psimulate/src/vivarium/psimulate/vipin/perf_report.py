@@ -96,7 +96,14 @@ class PerformanceSummary:
         -------
             The paths of the perf logs.
         """
-        raise NotImplementedError
+        candidates = list(self.log_dir.iterdir())
+        for subdir in [path for path in candidates if path.is_dir()]:
+            candidates.extend(subdir.iterdir())
+        return sorted(
+            path
+            for path in candidates
+            if path.is_file() and PERF_LOG_PATTERN.fullmatch(path.name)
+        )
 
     def clean_perf_logs(self) -> None:
         """Remove all performance logs from the log_dir (after to_df has been called)"""
