@@ -1,4 +1,4 @@
-**4.16.1 - 12/09/26**
+**4.17.0 - 12/09/26**
 
 - Use one uv, installed by hand in a shared directory, instead of downloading a pinned
   uv in every build.
