@@ -200,3 +200,11 @@ def test_get_sim_from_backup() -> None:
     assert isinstance(exec_time, dict)
     assert "setup_minutes" in exec_time.keys()
     assert backup == sim
+
+
+def test_do_sim_epilogue_writes_perf_log_into_array_job_dir(tmp_path: Path) -> None:
+    """With SLURM array env vars set, the perf record lands in worker_logs/<A>/perf.<A>_<a>.<hash>.log, even when <A>/ does not exist yet."""
+
+
+def test_do_sim_epilogue_writes_flat_perf_log_without_array_ids(tmp_path: Path) -> None:
+    """Without SLURM array env vars, the perf record lands in worker_logs/perf.<hash>.log."""

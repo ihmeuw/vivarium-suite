@@ -21,7 +21,7 @@ from vivarium.engine.framework.utilities import collapse_nested_dict
 
 from vivarium.psimulate.environment import ENV_VARIABLES
 from vivarium.psimulate.jobs import JobParameters
-from vivarium.psimulate.paths import build_perf_log_filename
+from vivarium.psimulate.paths import build_perf_log_path
 from vivarium.psimulate.vipin.perf_counters import CounterSnapshot
 from vivarium.psimulate.worker import PERF_LOG_MARKER
 
@@ -229,8 +229,8 @@ def do_sim_epilogue(
     logger.info(f'Total simulation run time {exec_time["total_minutes"]:.3f} minutes.')
 
     perf_log = logger.add(
-        Path(parameters.worker_logging_root)
-        / build_perf_log_filename(
+        build_perf_log_path(
+            Path(parameters.worker_logging_root),
             parameters.task_id,
             ENV_VARIABLES.SLURM_ARRAY_JOB_ID.value,
             ENV_VARIABLES.SLURM_ARRAY_TASK_ID.value,

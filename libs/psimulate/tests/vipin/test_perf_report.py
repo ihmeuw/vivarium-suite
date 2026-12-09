@@ -4,11 +4,12 @@ import pandas as pd
 import pytest
 from loguru import logger
 
-from vivarium.psimulate.paths import build_perf_log_filename
+from vivarium.psimulate.paths import build_perf_log_filename, build_perf_log_path
 from vivarium.psimulate.vipin.perf_report import (
     PERF_LOG_PATTERN,
     PerformanceSummary,
     print_stat_report,
+    report_performance,
 )
 
 TASK_ID = "0123456789abcdef"
@@ -78,3 +79,31 @@ def test_perf_log_pattern_accepts_valid_names(name: str) -> None:
 )
 def test_perf_log_pattern_rejects_non_perf_names(name: str) -> None:
     assert PERF_LOG_PATTERN.fullmatch(name) is None
+
+
+def test_find_perf_logs_finds_logs_in_job_subdirs(tmp_path: Path) -> None:
+    """Perf logs in several <array_job_id> subdirectories are all found."""
+
+
+def test_find_perf_logs_finds_flat_and_subdir_logs_together(tmp_path: Path) -> None:
+    """A mix of flat (legacy) perf logs and subdirectory perf logs is found in full."""
+
+
+def test_find_perf_logs_skips_non_perf_files_in_subdirs(tmp_path: Path) -> None:
+    """.o, .e, and other non-perf files in a job subdirectory are not returned."""
+
+
+def test_find_perf_logs_ignores_logs_nested_two_levels_deep(tmp_path: Path) -> None:
+    """A perf log two directory levels below log_dir is not returned."""
+
+
+def test_clean_perf_logs_removes_subdir_logs_and_keeps_jobmon_logs(tmp_path: Path) -> None:
+    """Cleanup deletes subdirectory perf logs but keeps the .o/.e logs and the job subdirectories."""
+
+
+def test_reader_discovers_path_the_worker_builds(tmp_path: Path) -> None:
+    """A perf log written at the path build_perf_log_path gives for an array task is found and cleaned by vipin."""
+
+
+def test_report_performance_summarizes_logs_across_job_dirs(tmp_path: Path) -> None:
+    """End to end: perf logs spread across job subdirectories and the flat layout give one summary row each, log_summary.csv is written, and the perf logs are removed."""

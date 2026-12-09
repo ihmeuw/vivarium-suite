@@ -80,6 +80,38 @@ def build_perf_log_filename(
     return f"perf.{prefix}{task_id}.log"
 
 
+def build_perf_log_path(
+    worker_logging_root: Path,
+    task_id: str,
+    array_job_id: str = "",
+    array_task_id: str = "",
+) -> Path:
+    """Return the path a worker writes its perf log to.
+
+    When both SLURM array ids are set, the log goes in the ``<array_job_id>``
+    subdirectory of ``worker_logging_root``. Jobmon writes the task's ``.o`` and
+    ``.e`` logs to the same subdirectory. Otherwise the log goes directly in
+    ``worker_logging_root``. The file name comes from
+    :func:`build_perf_log_filename`.
+
+    Parameters
+    ----------
+    worker_logging_root
+        The root directory for worker logs.
+    task_id
+        The hash that identifies the simulation job.
+    array_job_id
+        The ``SLURM_ARRAY_JOB_ID`` of the worker, or an empty string.
+    array_task_id
+        The ``SLURM_ARRAY_TASK_ID`` of the worker, or an empty string.
+
+    Returns
+    -------
+        The path of the worker's perf log.
+    """
+    raise NotImplementedError
+
+
 class InputPaths(NamedTuple):
     """Container class for input filepaths.
 

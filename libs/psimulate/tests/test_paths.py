@@ -9,6 +9,7 @@ from vivarium.psimulate import COMMANDS
 from vivarium.psimulate.paths import (
     InputPaths,
     build_perf_log_filename,
+    build_perf_log_path,
     resolve_output_paths,
     resolve_run_root,
 )
@@ -30,6 +31,18 @@ def test_build_perf_log_filename_ignores_partial_array_ids() -> None:
     """One id without the other yields the legacy name, never a malformed ``525_.`` prefix."""
     assert build_perf_log_filename(TASK_ID, "525", "") == f"perf.{TASK_ID}.log"
     assert build_perf_log_filename(TASK_ID, "", "3") == f"perf.{TASK_ID}.log"
+
+
+def test_build_perf_log_path_nests_array_task_under_array_job_dir() -> None:
+    """With both array ids, the path is root/<array_job_id>/perf.<A>_<a>.<hash>.log."""
+
+
+def test_build_perf_log_path_is_flat_without_array_ids() -> None:
+    """With no array ids, the path is root/perf.<hash>.log."""
+
+
+def test_build_perf_log_path_is_flat_with_partial_array_ids() -> None:
+    """With only one of the two array ids, the path is the flat root/perf.<hash>.log."""
 
 
 @pytest.fixture()

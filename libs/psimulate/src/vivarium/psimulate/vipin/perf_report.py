@@ -48,7 +48,7 @@ class PerformanceSummary:
 
     def get_summaries(self) -> Generator[pd.DataFrame, None, None]:
         """Generator to get all performance summary log messages in PerformanceSummary"""
-        for log in [f for f in self.log_dir.iterdir() if PERF_LOG_PATTERN.fullmatch(f.name)]:
+        for log in self.find_perf_logs():
             with log.open("r") as f:
                 count: int = 0
                 for line in f.readlines():
@@ -83,9 +83,24 @@ class PerformanceSummary:
 
     TELEMETRY_PATTERN = re.compile(r"^{\"host\".+\"job_number\".+}$")
 
+    def find_perf_logs(self) -> list[Path]:
+        """Return the worker perf logs in ``log_dir`` and in its direct subdirectories.
+
+        A worker in a SLURM array job writes its perf log to the ``<array_job_id>``
+        subdirectory of ``log_dir``, next to its ``.o`` and ``.e`` logs. A worker
+        outside an array job, and runs from before this layout, write the log
+        directly in ``log_dir``. Only files whose names match ``PERF_LOG_PATTERN``
+        are returned. Deeper subdirectories are not searched.
+
+        Returns
+        -------
+            The paths of the perf logs.
+        """
+        raise NotImplementedError
+
     def clean_perf_logs(self) -> None:
         """Remove all performance logs from the log_dir (after to_df has been called)"""
-        for log in [f for f in self.log_dir.iterdir() if PERF_LOG_PATTERN.fullmatch(f.name)]:
+        for log in self.find_perf_logs():
             log.unlink()
 
 

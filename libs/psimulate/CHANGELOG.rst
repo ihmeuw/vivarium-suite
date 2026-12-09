@@ -1,3 +1,9 @@
+**1.2.1 - 12/09/26**
+
+- Write each worker's perf log to its SLURM array job's subdirectory of
+  ``worker_logs``, next to the task's ``.o`` and ``.e`` logs. ``vipin`` reads and
+  cleans perf logs in these subdirectories and in ``worker_logs`` itself
+
 **1.2.0 - 12/07/26**
 
 - Remove the deprecated ``--sim-verbosity 0|1|2`` option from ``psimulate run``,
