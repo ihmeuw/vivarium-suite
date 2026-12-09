@@ -247,8 +247,8 @@ def call(Map config = [:]){
             // each Python is installed once, not once per build.
             uv_python_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/uv-python" : "/svc-simsci/uv-python"
             // uv itself is installed by hand next to the Pythons, also outside the sweep
-            // (see require_uv.groovy). Jenkinsfile.cleanup uses the /svc-simsci path too,
-            // so keep the two in step.
+            // (see require_uv.groovy). Jenkinsfile.cleanup picks the same paths by node
+            // label, so keep the two in step.
             uv_bin_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin" : "/svc-simsci/uv-bin"
             echo "Resolved task_node: ${task_node}, conda_env_dir: ${conda_env_dir}"
           }

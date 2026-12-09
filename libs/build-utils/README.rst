@@ -105,9 +105,10 @@ before.
   installed, because ``uv sync`` includes it by default.
 - The project is installed as a regular package, not an editable one.
 - Jenkins uses a uv that is installed by hand, once, in a fixed directory
-  (``UV_BIN_DIR``). The directory is ``/svc-simsci/uv-bin`` on each build node, and
+  (``UV_BIN_DIR``). The directory is ``/svc-simsci/uv-bin`` on each
+  ``matrix-tasks`` node, and
   ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin`` for all Slurm
-  builds. A build fails with the install command if uv is missing. To install uv, or
+  builds. The weekly cleanup uses the same directory as the builds on its node. A build fails with the install command if uv is missing. To install uv, or
   to replace it with the latest release, run this as ``svc-simsci`` with the
   directory as ``<dir>``::
 

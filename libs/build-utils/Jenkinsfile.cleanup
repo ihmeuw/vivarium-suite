@@ -273,9 +273,14 @@ def manageUvCache() {
     if (!cacheDir || !cleanToday) {
         return
     }
-    // Cleanup uses the uv installed by hand in /svc-simsci/uv-bin on this node. This
-    // path must match uv_bin_dir in vars/reusable_pipeline.groovy.
-    String uv = require_uv('/svc-simsci/uv-bin')
+    // Cleanup uses the uv that builds on this node use. Builds on a node with the slurm
+    // label use the shared uv, and builds on other nodes use /svc-simsci/uv-bin. These
+    // paths must match uv_bin_dir in vars/reusable_pipeline.groovy.
+    boolean slurmNode = " ${env.NODE_LABELS} ".contains(' slurm ')
+    String uvBinDir = slurmNode ?
+        '/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin' :
+        '/svc-simsci/uv-bin'
+    String uv = require_uv(uvBinDir)
     sh """
         set -e
         # uv waits for builds that are using the cache, so cap the wait: the node stages
