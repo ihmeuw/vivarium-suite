@@ -56,7 +56,7 @@ def test_imports_without_artifactory_only_dependencies() -> None:
 
         class BlockVivariumInputs:
             def find_spec(self, fullname, path=None, target=None):
-                if fullname.split(".")[0] == "vivarium_inputs":
+                if fullname == "vivarium.inputs" or fullname.startswith("vivarium.inputs."):
                     raise ModuleNotFoundError(name=fullname)
                 return None
 

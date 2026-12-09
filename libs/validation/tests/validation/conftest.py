@@ -1,8 +1,8 @@
 import pytest
 
-# vivarium_inputs is available on Jenkins (through 'gbd' extra) but not
+# vivarium.inputs is available on Jenkins (through 'gbd' extra) but not
 # GitHub Actions CI, so run or skip accordingly.
-pytest.importorskip("vivarium_inputs")
+pytest.importorskip("vivarium.inputs")
 
 from pathlib import Path
 from typing import Any, Generator

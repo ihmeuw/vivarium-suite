@@ -1,3 +1,8 @@
+**0.8.2 - 12/09/26**
+
+- Import ``vivarium-inputs`` from its new path, ``vivarium.inputs``, and require
+  ``vivarium-inputs>=10.0.0`` in the ``data`` extra
+
 **0.8.1 - 12/02/26**
 
 - Pin ``vivarium-inputs`` below 10.0.0. Version 10 moves the package to the
