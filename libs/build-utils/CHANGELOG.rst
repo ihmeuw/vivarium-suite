@@ -1,7 +1,7 @@
 **4.16.1 - 12/04/26**
 
-- Use a uv installed by hand in a fixed directory on each build node, and in a shared
-  directory for Slurm builds, instead of downloading a pinned uv in every build.
+- Use one uv, installed by hand in a shared directory, instead of downloading a pinned
+  uv in every build.
   Replace the ``install_uv`` step with ``require_uv``, which fails the build with the
   install command if uv is missing
 

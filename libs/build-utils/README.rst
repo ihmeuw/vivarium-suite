@@ -104,15 +104,13 @@ before.
   path, leaving it empty means no extras. A ``dev`` dependency group is still
   installed, because ``uv sync`` includes it by default.
 - The project is installed as a regular package, not an editable one.
-- Jenkins uses a uv that is installed by hand, once, in a fixed directory
-  (``UV_BIN_DIR``). The directory is ``/svc-simsci/uv-bin`` on each
-  ``matrix-tasks`` node, and
-  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin`` for all Slurm
-  builds. The weekly cleanup uses the same directory as the builds on its node. A build fails with the install command if uv is missing. To install uv, or
-  to replace it with the latest release, run this as ``svc-simsci`` with the
-  directory as ``<dir>``::
+- Jenkins uses one uv, installed by hand once in
+  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin``. It is on the
+  shared filesystem, so all builds and the weekly cleanup use the same uv. A build
+  fails with the install command if uv is missing. To install uv, or to replace it
+  with the latest release, run this as ``svc-simsci``::
 
-      curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=<dir> sh
+      curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin sh
 
 - uv installs the Pythons itself, in ``/svc-simsci/uv-python`` or, for Slurm builds,
   ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-python``. It skips a

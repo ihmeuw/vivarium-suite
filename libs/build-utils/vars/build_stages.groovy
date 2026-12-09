@@ -96,9 +96,9 @@ def buildEnvironment() {
             // here just to be safe.
             sh "rm -rf ${CONDA_ENV_PATH}"
             sh "${env.ACTIVATE_BASE} && make create-env PYTHON_VERSION=${PYTHON_VERSION}"
-            // Use the uv installed by hand in UV_BIN_DIR, and link it into the env's bin.
-            // ACTIVATE then puts uv on PATH for make install and later stages.
-            String uv = require_uv(env.UV_BIN_DIR)
+            // Use the uv installed by hand (see require_uv.groovy), and link it into the
+            // env's bin. ACTIVATE then puts uv on PATH for make install and later stages.
+            String uv = require_uv()
             sh "ln -sf '${uv}' '${CONDA_ENV_PATH}/bin/uv'"
             // open permissions for test users to create file in workspace
             sh "chmod 777 ${WORKSPACE}"
@@ -140,8 +140,8 @@ def syncEnvironment(String env_reqs = "", boolean useCache = false, String gitCr
                 error("uv_lock is set, but there is no uv.lock in ${pwd()}.")
             }
             sh "rm -rf ${CONDA_ENV_PATH}"
-            // uv is installed by hand in UV_BIN_DIR (see the README).
-            String uv = require_uv(env.UV_BIN_DIR)
+            // uv is installed by hand (see require_uv.groovy and the README).
+            String uv = require_uv()
             withEnv([
                 "UV_PROJECT_ENVIRONMENT=${CONDA_ENV_PATH}",
                 // The cache and the venv can be on different filesystems.
