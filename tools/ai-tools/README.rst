@@ -63,7 +63,7 @@ It includes:
 
 - ``plugin-setup`` — walks the user through post-install configuration that the
   plugin install itself doesn't perform.
-- ``continuous-integration`` — catalogues the vivarium-suite CI setup.
+- ``continuous-integration`` — catalogues the vivarium-suite and vivarium-internal CI setup.
 - ``team-conventions`` — SimSci Engineering conventions for everyday change
   flow.
 - ``pytest`` — reference for the vivarium pytest setup: ``make test-*`` entry
