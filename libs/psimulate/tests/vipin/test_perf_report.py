@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from loguru import logger
 
-from vivarium.psimulate.paths import build_perf_log_filename, build_perf_log_path
+from vivarium.psimulate.paths import build_perf_log_path
 from vivarium.psimulate.vipin.perf_report import (
     PERF_LOG_PATTERN,
     PerformanceSummary,
@@ -35,34 +35,11 @@ def test_print_stat_report_emits_at_warning() -> None:
     assert levels == ["WARNING"]
 
 
-def test_clean_perf_logs_discovers_prefixed_and_legacy(tmp_path: Path) -> None:
-    """clean_perf_logs finds both the SLURM-prefixed and legacy perf-log names,
-    and leaves everything else (e.g. the summary) alone."""
-    (tmp_path / f"perf.525_3.{TASK_ID}.log").write_text("{}")
-    (tmp_path / f"perf.{TASK_ID}.log").write_text("{}")
-    (tmp_path / "log_summary.csv").write_text("keep me")
-
-    PerformanceSummary(tmp_path).clean_perf_logs()
-
-    assert {p.name for p in tmp_path.iterdir()} == {"log_summary.csv"}
-
-
-def test_reader_discovers_name_the_worker_writes(tmp_path: Path) -> None:
-    """The name the worker builds on the cluster is discovered by the reader -
-    guards the writer<->reader contract end to end."""
-    (tmp_path / build_perf_log_filename(TASK_ID, "525", "3")).write_text("{}")
-
-    PerformanceSummary(tmp_path).clean_perf_logs()
-
-    assert not list(tmp_path.iterdir())
-
-
 @pytest.mark.parametrize(
     "name",
     [
         f"perf.525_3.{TASK_ID}.log",  # prefixed
         f"perf.525_31.{TASK_ID}.log",  # multi-digit array task id
-        f"perf.{TASK_ID}.log",  # legacy, unprefixed
     ],
 )
 def test_perf_log_pattern_accepts_valid_names(name: str) -> None:
@@ -74,6 +51,7 @@ def test_perf_log_pattern_accepts_valid_names(name: str) -> None:
     [
         "log_summary.csv",
         "main.log",
+        f"perf.{TASK_ID}.log",  # no SLURM array id
         f"perf.525_3{TASK_ID}.log",  # missing the '.' delimiter after the array id
         "perf.0123456789abcde.log",  # 15-char hash, too short
     ],
@@ -123,16 +101,13 @@ def test_find_perf_logs_finds_logs_in_job_subdirs(tmp_path: Path) -> None:
     assert set(PerformanceSummary(tmp_path).find_perf_logs()) == expected
 
 
-def test_find_perf_logs_finds_flat_and_subdir_logs_together(tmp_path: Path) -> None:
-    """A mix of flat (legacy) perf logs and subdirectory perf logs is found in full."""
-    expected = {
-        _touch(tmp_path / f"perf.{_task_id(1)}.log"),
-        _touch(tmp_path / f"perf.{_task_id(2)}.log"),
-        _touch(tmp_path / "525" / f"perf.525_1.{_task_id(3)}.log"),
-        _touch(tmp_path / "600" / f"perf.600_2.{_task_id(4)}.log"),
-    }
+def test_find_perf_logs_ignores_files_directly_in_log_dir(tmp_path: Path) -> None:
+    """Perf-log names directly in log_dir are not returned. Logs in job subdirectories are."""
+    _touch(tmp_path / f"perf.{_task_id(1)}.log")
+    _touch(tmp_path / f"perf.525_2.{_task_id(2)}.log")
+    in_job_dir = _touch(tmp_path / "525" / f"perf.525_3.{_task_id(3)}.log")
 
-    assert set(PerformanceSummary(tmp_path).find_perf_logs()) == expected
+    assert set(PerformanceSummary(tmp_path).find_perf_logs()) == {in_job_dir}
 
 
 def test_find_perf_logs_skips_non_perf_files_in_subdirs(tmp_path: Path) -> None:
@@ -186,18 +161,18 @@ def test_reader_discovers_path_the_worker_builds(tmp_path: Path) -> None:
 
 
 def test_report_performance_summarizes_logs_across_job_dirs(tmp_path: Path) -> None:
-    """End to end: perf logs spread across job subdirectories and the flat layout give one summary row each, log_summary.csv is written, and the perf logs are removed."""
+    """End to end: perf logs spread across job subdirectories give one summary row each, log_summary.csv is written, and the perf logs are removed."""
     worker_logs = tmp_path / "worker_logs"
     worker_logs.mkdir()
     output_dir = tmp_path / "output"
     output_dir.mkdir()
 
-    # (task_id, draw, seed, array_job_id, array_task_id); the last one is flat.
+    # (task_id, draw, seed, array_job_id, array_task_id)
     tasks = [
         (_task_id(1), 0, 0, "525", "1"),
         (_task_id(2), 0, 1, "525", "2"),
         (_task_id(3), 1, 0, "600", "1"),
-        (_task_id(4), 1, 1, "", ""),
+        (_task_id(4), 1, 1, "600", "2"),
     ]
     perf_logs = []
     for task_id, draw, seed, array_job_id, array_task_id in tasks:

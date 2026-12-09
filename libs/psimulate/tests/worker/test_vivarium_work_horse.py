@@ -258,21 +258,3 @@ def test_do_sim_epilogue_writes_perf_log_into_array_job_dir(
     _assert_single_perf_record(perf_log, job_parameters)
     # Nothing is written to the flat layout.
     assert [p for p in worker_logs.iterdir() if p.is_file()] == []
-
-
-def test_do_sim_epilogue_writes_flat_perf_log_without_array_ids(
-    tmp_path: Path, jobmon_env: pytest.MonkeyPatch
-) -> None:
-    """Without SLURM array env vars, the perf record lands in worker_logs/perf.<hash>.log."""
-    jobmon_env.delenv("SLURM_ARRAY_JOB_ID", raising=False)
-    jobmon_env.delenv("SLURM_ARRAY_TASK_ID", raising=False)
-    worker_logs = tmp_path / "worker_logs"
-    worker_logs.mkdir()
-
-    job_parameters = _run_epilogue(worker_logs)
-
-    perf_log = worker_logs / f"perf.{job_parameters.task_id}.log"
-    assert perf_log.is_file()
-    _assert_single_perf_record(perf_log, job_parameters)
-    # No job subdirectory is created.
-    assert list(worker_logs.iterdir()) == [perf_log]
