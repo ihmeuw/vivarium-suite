@@ -15,7 +15,6 @@ from pytest_mock import MockFixture
 from vivarium.artifact import Artifact, ArtifactException
 from vivarium.config_tree import ConfigTree
 from vivarium.fuzzy_checker import TestResult
-from vivarium_inputs import get_age_bins
 
 from tests.validation.conftest import get_model_spec
 from vivarium.validation.comparison import FuzzyComparison, StratifiedTargetIntervalConfig
@@ -105,7 +104,7 @@ def test__get_age_groups_art(sim_result_dir: Path, mocker: MockFixture) -> None:
 
 
 def test__get_age_groups_gbd(sim_result_dir: Path, mocker: MockFixture) -> None:
-    """Test that if age groups are not available from the artifact, we get them from vivarium_inputs"""
+    """Test that if age groups are not available from the artifact, we get them from vivarium.inputs"""
     age_groups = pd.DataFrame(
         {
             "foo": ["bar"],
@@ -124,7 +123,7 @@ def test__get_age_groups_gbd(sim_result_dir: Path, mocker: MockFixture) -> None:
     )
 
     mocker.patch(
-        "vivarium_inputs.get_age_bins",
+        "vivarium.inputs.get_age_bins",
         return_value=age_groups,
     )
     context = ValidationContext(sim_result_dir)
