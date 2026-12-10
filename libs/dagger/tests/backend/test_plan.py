@@ -42,6 +42,26 @@ class _VersionNode:
         raise NotImplementedError
 
 
+class _BrokenNode(_VersionNode):
+    """In-memory node whose state cannot be read, so a plan fails the step that needs it."""
+
+    def state(self) -> str | None:
+        raise RuntimeError(f"cannot read the state of {self.name}")
+
+
+def _broken_task(name: str, dst: Path) -> Task:
+    """A command task that depends on a node whose state cannot be read."""
+    return Task(
+        name=name,
+        run="true",
+        inputs={"src": _BrokenNode(f"broken:{name}")},
+        outputs={"dst": file_node(dst)},
+        resources={},
+        env=None,
+        code_id=_VersionNode(f"code:{name}"),
+    )
+
+
 def _copy_task(name: str, src: Path, dst: Path) -> Task:
     """A command task that copies ``src`` to ``dst``, tracking both as file nodes."""
     return Task(
@@ -179,6 +199,21 @@ def test_reason_reads_as_a_short_phrase(node: str, kind: str, phrase: str) -> No
     assert str(Reason(node=node, kind=kind)) == phrase
 
 
+@pytest.mark.parametrize(
+    "detail, phrase",
+    [
+        ((), "n changed"),
+        (("a",), "n changed (a)"),
+        (("a", "b"), "n changed (a; b)"),
+    ],
+)
+def test_reason_reads_with_its_detail_in_parentheses(
+    detail: tuple[str, ...], phrase: str
+) -> None:
+    """str(Reason) ends with the details in parentheses, joined by "; ", and an empty detail leaves the phrase unchanged."""
+    assert str(Reason("n", "changed", detail=detail)) == phrase
+
+
 def test_plan_error_carries_pytasks_message(tmp_path: Path) -> None:
     """When two tasks produce one file, plan's RuntimeError carries pytask's message."""
     src, out = tmp_path / "src.csv", tmp_path / "out.csv"
@@ -226,8 +261,7 @@ def test_plan_failed_message_starts_with_a_capital(tmp_path: Path) -> None:
 
 def test_failure_message_adds_a_line_for_each_failed_step(tmp_path: Path) -> None:
     """failure_message for a dry-run session in which a step failed with an exception adds a line "Step '<name>': <ExceptionType>: <message>" for that step after the exit code's name."""
-    missing = tmp_path / "missing.csv"
-    tasks = [_copy_task("copy", missing, tmp_path / "copy.csv")]
+    tasks = [_broken_task("copy", tmp_path / "copy.csv")]
 
     session = build(tasks, tmp_path / "state", dry_run=True, explain=True)
 
@@ -314,11 +348,9 @@ def test_plan_with_an_empty_selection_keeps_task_order(tmp_path: Path) -> None:
 def test_plan_failed_lists_failed_steps_in_the_order_of_the_tasks_given(
     tmp_path: Path,
 ) -> None:
-    """plan of the eight tasks zeta_copy, alpha_copy, mike_copy, bravo_copy, yankee_copy, charlie_copy, xray_copy, delta_copy, given in that order, each of which copies its own source file that does not exist, raises PlanFailed whose message lines that start with 'Step ' name the eight tasks in that order."""
+    """plan of the eight tasks zeta_copy, alpha_copy, mike_copy, bravo_copy, yankee_copy, charlie_copy, xray_copy, delta_copy, given in that order, each of which depends on a node whose state cannot be read, raises PlanFailed whose message lines that start with 'Step ' name the eight tasks in that order."""
     names = [f"{name}_copy" for name in EIGHT]
-    tasks = [
-        _copy_task(name, tmp_path / f"{name}.missing", tmp_path / name) for name in names
-    ]
+    tasks = [_broken_task(name, tmp_path / name) for name in names]
 
     with pytest.raises(PlanFailed) as info:
         plan(tasks, tmp_path / "state")

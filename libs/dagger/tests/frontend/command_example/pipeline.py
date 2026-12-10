@@ -23,15 +23,12 @@ def total_adults(adults: Path) -> pd.DataFrame:
 
 def pipeline() -> Pipeline:
     """Add the three steps, with their outputs and state under ``output`` next to this file."""
-    p = Pipeline(
-        HERE / "output",
-        run_name="example",
-        root_inputs={"select_adults.py": HERE / "select_adults.py"},
-    )
+    p = Pipeline(HERE / "output", run_name="example", repository_root=HERE)
     p.add_python_step(make_population, inputs={}, outputs="population.csv", name="population")
     p.add_command_step(
-        "python {script} {population} {adults}",
-        inputs={"script": "select_adults.py", "population": "population.csv"},
+        "python {__script__} {population} {adults}",
+        script="select_adults.py",
+        inputs={"population": "population.csv"},
         outputs={"adults": "adults.csv"},
         env=sys.prefix,
         name="adults",

@@ -5,10 +5,12 @@ Running through Jobmon
 ======================
 
 Without ``--local``, ``dagger run`` and ``dagger force`` plan the run in this process and
-then run every step as a task of one Jobmon workflow on the Slurm cluster. Each task
-runs one step on a compute node and waits for the steps it depends on. When the workflow
-ends, ``dagger`` records each step's result in the pipeline's state, exactly as a local
-run does. In the alpha a later run still runs every step again.
+then run every step that is out of date as a task of one Jobmon workflow on the Slurm
+cluster. Each task
+runs one step on a compute node and waits for the steps it depends on. While the workflow
+runs, ``dagger`` records each step's result in the pipeline's state a few seconds after
+the step finishes, exactly as a local run does, and it records any remaining step when the
+workflow ends. A later run, with or without ``--local``, skips a step that is up to date.
 
 .. code-block:: console
 
@@ -118,7 +120,8 @@ it, and exits with status 1. A run with ``--local`` and a plan take no lock.
 
 In a Slurm allocation, ``dagger`` stops waiting for the workflow five minutes before the
 allocation ends, records the steps that finished, and reports the others. Running the
-same command again runs every step again, including the steps that finished. A run
+same command again skips each recorded step that is still up to date and runs the
+others. A run
 started from Python can change the five minutes with
 :func:`~vivarium.dagger.frontend.execution.run`'s ``jobmon_settle_margin=``, in seconds.
 Jobmon counts this time from when it starts to schedule the workflow's jobs, so a
@@ -138,11 +141,19 @@ with the signal's exit status and not 130; nothing that was recorded is lost the
 signal that the process already ignores, as SIGHUP is under ``nohup``, stays ignored. In
 a Jupyter or IPython kernel, a signal does not stop the wait, and only the margin before
 the allocation ends does. If the connection of an interactive
-``srun --pty`` session drops, Slurm kills ``dagger`` at once and nothing is recorded, so
+``srun --pty`` session drops, Slurm kills ``dagger`` at once and nothing more is
+recorded, so
 run a long build in a batch job, or start ``srun`` inside ``tmux`` or ``screen`` on the
 login node. The workflow is not cancelled, so its jobs that already started can still be
 running; the next run warns about them. If you press Ctrl-C while the workflow runs,
 Jobmon asks whether to stop; if you confirm, the run stops in the same way.
+
+If the ``dagger`` process is killed outright, the steps that it had already recorded stay
+recorded. A step that finished in the last few seconds before the kill was not recorded
+and runs again. The next run skips a recorded step only when it is up to date. A Python
+step whose code ``dagger`` cannot follow (see :ref:`python_step_code`), every notebook
+and simulation step, and every command step without a script is out of date on every
+build, so it runs again as well.
 
 .. _simulation_step_through_jobmon:
 

@@ -11,8 +11,9 @@ workflow id.
 The file is for people and tools that explain a run. Nothing reads it to decide which
 steps to run: the next build plans from pytask's lockfile, so a step that the stopped run
 recorded as successful is skipped when its inputs and code identity are unchanged, and
-every other step runs again. With the default code identity no step counts as unchanged,
-so every step runs again. The bridge reads the latest state only to warn, before it submits
+every other step runs again. A python step whose code cannot be placed or followed, and
+every other kind of step, has a code identity that is out of date on every build and runs
+again. The bridge reads the latest state only to warn, before it submits
 anything, that the previous run did not finish, or that Jobmon stopped it with an error,
 and that its compute-node jobs may still be running.
 
@@ -67,7 +68,9 @@ class RunState:
     ``"RuntimeError: <message>"``, or ``None`` when no error stopped it."""
     pending: tuple[str, ...]
     """The names of the run's submitted steps that were not recorded as successful, in
-    plan order. While the run is running, this is every submitted step."""
+    plan order. While the run is running, this is every submitted step, including the
+    steps that the build has already recorded, because the file is not written again
+    until the run ends."""
 
 
 def write_run_state(state: RunState) -> None:

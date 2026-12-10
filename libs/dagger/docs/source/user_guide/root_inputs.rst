@@ -25,15 +25,25 @@ path. If nothing does, the definition fails to load with an error that names the
 and says ``input '<key>' is unresolved: declared as a root input but no file at
 <path>.`` A root input that no step reads is not checked. ``dagger`` does not read the
 file when the definition loads, so any check of its format or columns is the job of
-the function that returns the mapping. In the alpha every step runs on every build
-(see :ref:`what_the_alpha_does`); once a step can be up to date, a change to a root
-input's contents will put the steps that read it out of date. A step cannot produce a key
+the function that returns the mapping. After a build, a change to a root input's
+contents puts the steps that read it out of date, also when the new file has the size and
+modification time of the old one. A root input that cannot be read, or that is deleted
+while a build runs, fails the step that reads it before the step runs.
+``dagger inspect plan`` shows an unreadable one as ``file '<key>' cannot be read``; one
+that is missing when the command starts stops the definition from loading, as above. A step cannot produce a key
 that is a root input, or an output at a root input's file or at a folder that holds one,
 so that no step's declared output can overwrite or replace a root input; the ``Pipeline``
 refuses such an output, also for a task added with
 :meth:`~vivarium.dagger.frontend.builder.Pipeline.add_task`. A command can still write
 files that it does not declare, so this does not stop a command from changing a root
 input.
+
+``dagger`` saves each file's state under a name that does not hold the path of the
+repository: ``out:<path>`` for a file under the output root, ``repo:<path>`` for any
+other file under the pipeline's ``repository_root`` when one is set, and the absolute
+path for any other file. A second checkout of the repository at another path, with equal
+files and the same output root, therefore runs no step again. A file outside both roots
+is saved under its absolute path, so the steps that read it run again if the file moves.
 
 Call any function that returns the mapping inside the definition's ``pipeline()``
 function, not at the top level of the definition's module. In a run through Jobmon, the

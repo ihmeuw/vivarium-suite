@@ -42,7 +42,9 @@ When a simulation does not finish, the step fails with how many of the simulatio
 finished, and the steps that read its results do not run. The last complete run stays
 in the run directory, where the consumers expect it. The partial run stays beside it, in
 ``<run directory>.psimulate``, until the step runs again. A re-run starts the whole
-simulation again; the step does not resume a partial run.
+simulation again; the step does not resume a partial run. A simulation step runs on every
+build, because ``dagger`` does not follow the code that a simulation runs (see
+:ref:`what_the_alpha_does`).
 
 The step replaces its run directory on every successful run, so no other step may write
 under it: an output inside it, declared by another step in either order, is refused when

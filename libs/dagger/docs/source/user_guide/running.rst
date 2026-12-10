@@ -29,10 +29,12 @@ example it runs ``population`` and ``adults``, and ``summary.csv`` is not writte
 
    $ dagger run -c pipeline.py --local
 
-Without ``--until``, ``dagger run`` runs every step, so this run executes all three
-steps again. In the alpha every step is out of date on every build (see
-:ref:`what_the_alpha_does`). Once a step can declare a fingerprint of its code, a step whose
-inputs and code are unchanged since it last succeeded will be skipped.
+Without ``--until``, ``dagger run`` runs every step that is out of date. A step whose
+code, declared files and parameters are unchanged since it last succeeded is up to date,
+and is skipped. A Python step's code is the set of first-party files that its function
+imports (see :ref:`python_step_code`). This example names no repository root, so
+``dagger`` cannot follow the code of its steps, and this run executes all three steps
+again.
 
 ``dagger run`` prints pytask's progress table while the steps run.
 
@@ -45,10 +47,12 @@ Forcing a step
 
    $ dagger force -c pipeline.py --local population
 
-``dagger force`` runs each named step, together with every other step that is out of
-date. In the alpha every step is out of date, so it runs the same steps as ``dagger
-run``: in this example, all three. It is for later, when a step can be up to date: it
-will then run a named step that a run would skip.
+``dagger force`` runs each named step even when it is up to date, together with every
+other step that is out of date. A step that has never run is run as usual. In a
+``--local`` run, a step after a forced step runs again only if the forced step's output
+changed. Through Jobmon, every step after a step that runs is run again. This
+example names no repository root, so every step in it is out of date on every build, and
+``adults`` and ``summary`` run as well.
 
 .. _when_a_step_fails:
 
@@ -119,9 +123,9 @@ process, for example by calling ``sys.exit``, the build stops there and ``dagger
 the step that exited and its exit code.
 
 If you interrupt a run (Ctrl-C), ``dagger`` says that it was interrupted. The steps that
-finished before the interrupt are recorded, but in the alpha running the same command
-again runs every step again. :ref:`when_a_jobmon_run_stops` describes an interrupted run
-through Jobmon.
+finished before the interrupt are recorded, so running the same command again skips each
+of them that is still up to date and runs the others. :ref:`when_a_jobmon_run_stops`
+describes an interrupted run through Jobmon.
 
 .. _definition_errors:
 
@@ -170,6 +174,9 @@ Each of these exits with status 2 before any step runs:
 - For a run through Jobmon: Jobmon is not installed or cannot run on this host, or a
   step would have no project (see :ref:`running_through_jobmon`). ``-P``, ``-q`` or ``-m``
   given with ``--local`` is refused too.
+- ``dagger``'s pytask plugin is not registered in the environment. ``dagger run``,
+  ``dagger force`` and ``dagger inspect plan`` then refuse to build or plan. Reinstalling
+  ``vivarium-dagger`` fixes it (see :ref:`troubleshooting`).
 
 For an error raised by the definition's own code, ``dagger`` prints the traceback with
 the frames of ``vivarium.dagger``, pytask, pluggy, click, and Python's import
