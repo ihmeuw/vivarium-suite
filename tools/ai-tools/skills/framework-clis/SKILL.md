@@ -15,7 +15,7 @@ The vivarium-ecosystem console scripts that a standard model-repo environment pu
 | `psimulate` | `vivarium_cluster_tools` | `vivarium_cluster_tools.psimulate.cli:psimulate` | Run many simulations in parallel on the IHME cluster |
 | `vipin` | `vivarium_cluster_tools` | `vivarium_cluster_tools.vipin.cli:vipin` | Extract per-worker perf info from a finished `psimulate` results dir |
 | `make_artifacts` | the *current* model repo | `<pkg>.tools.cli:make_artifacts` | Build the HDF5 data artifact for *this* model — signature differs per repo |
-| `update_gbd_round` | `vivarium_inputs` | `vivarium_inputs.round_updates.cli:update_gbd_round` | Export GBD entities/measures to CSV from a YAML config; can fan out as cluster jobs |
+| `update_gbd_round` | `vivarium-inputs` | `vivarium.inputs.round_updates.cli:update_gbd_round` | Export GBD entities/measures to CSV from a YAML config; can fan out as cluster jobs |
 
 ## How to discover more detailed information
 
