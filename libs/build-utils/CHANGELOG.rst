@@ -1,3 +1,11 @@
+**4.18.0 - 12/11/26**
+
+- **Breaking change.** Remove the Jenkins deploy path, which no repo uses since the
+  internal libs moved to ``vivarium-internal``. ``reusable_pipeline`` loses the
+  ``deployable`` and ``github_credentials_id`` options and the ``FORCE_DEPLOY``
+  parameter. ``base.mk`` loses the ``deploy-docs``, ``check-release-tag``, and
+  ``manual-deploy-artifactory`` targets
+
 **4.17.0 - 12/09/26**
 
 - Use one uv, installed by hand in a shared directory, instead of downloading a pinned

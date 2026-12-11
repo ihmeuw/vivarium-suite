@@ -10,8 +10,6 @@ def call() {
         runTests: this.&runTests,
         buildDocs: this.&buildDocs,
         testDocs: this.&testDocs,
-        deployPackage: this.&deployPackage,
-        deployDocs: this.&deployDocs,
         cleanup: this.&cleanup,
         cleanupDebug: this.&cleanupDebug
     ]
@@ -25,7 +23,6 @@ def runDebugInfo(Map skipEval = [:]) {
         
         // Display parameters used.
         echo """Parameters:
-        FORCE_DEPLOY: ${params.FORCE_DEPLOY}
         RUN_SLOW: ${params.RUN_SLOW}
         RUN_WEEKLY: ${params.RUN_WEEKLY}
         SLACK_TO: ${params.SLACK_TO}
@@ -48,7 +45,6 @@ def runDebugInfo(Map skipEval = [:]) {
         WORKSPACE:      '${WORKSPACE}'
         XDG_CACHE_HOME: '${XDG_CACHE_HOME}'
         IS_CRON:        '${IS_CRON}'
-        IS_NEW_COMMIT:  '${IS_NEW_COMMIT}'
         CRON_SCHEDULE:  '${env.CRON_SCHEDULE}'
         GIT_COMMIT:     '${env.GIT_COMMIT}'
         GIT_PREVIOUS_COMMIT: '${env.GIT_PREVIOUS_COMMIT}'
@@ -232,56 +228,6 @@ def testDocs() {
     stage("Test Docs - Python ${PYTHON_VERSION}") {
         withWorkingDirectory {
             runCheck("${ACTIVATE} && make test-docs")
-        }
-    }
-}
-
-def deployPackage(Map options = [:]) {
-    // Resolve the credential used to checkout the repo. This is typically the
-    // "Github App Enterprise" credential configured in the Multibranch Pipeline
-    // branch source. Same credentials are needed to push tags.
-    def gitCredentialsId = options.gitCredentialsId ?: scm?.userRemoteConfigs?.getAt(0)?.credentialsId
-    if (!gitCredentialsId) {
-        error("deployPackage: No git credential available for pushing tags. " +
-              "Either configure a credential on the Multibranch Pipeline branch source, " +
-              "or pass github_credentials_id in the reusable_pipeline() config.")
-    }
-
-    stage("Tagging Version and Pushing") {
-        withWorkingDirectory {
-            withCredentials([gitUsernamePassword(credentialsId: gitCredentialsId)]) {
-                sh "${ACTIVATE} && make validate-tag"
-                sh "${ACTIVATE} && make check-release-tag"
-                sh "${ACTIVATE} && make tag-version"
-            }
-        }
-    }
-
-    stage("Build Package - Python ${PYTHON_VERSION}") {
-        withWorkingDirectory {
-            sh "${ACTIVATE} && make build-package"
-        }
-    }
-
-    stage("Deploy Package to Artifactory") {
-        withWorkingDirectory {
-            withCredentials([usernamePassword(
-                credentialsId: 'artifactory_simsci',
-                usernameVariable: 'PYPI_ARTIFACTORY_CREDENTIALS_USR',
-                passwordVariable: 'PYPI_ARTIFACTORY_CREDENTIALS_PSW'
-            )]) {
-                sh "${ACTIVATE} && make deploy-package-artifactory"
-            }
-        }
-    }
-}
-
-def deployDocs() {
-    stage("Deploy Docs") {
-        withWorkingDirectory {
-            withEnv(["DOCS_ROOT_PATH=/mnt/team/simulation_science/pub/docs"]) {
-                sh "${ACTIVATE} && make deploy-docs"
-            }
         }
     }
 }

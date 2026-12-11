@@ -11,8 +11,6 @@ def call(Map config = [:]){
             with RUN_WEEKLY set pass RUNWEEKLY=1 and get a "[weekly]" label in the build name.
   requires_slurm: Whether the child tasks require the slurm scheduler. Can also be set to "weekly" to
             use slurm only for builds that run weekly tests. Setting to "weekly" also sets weekly_tests.
-  deployable: Whether the package can be deployed by Jenkins. Only builds Jenkins
-            starts for a new commit deploy; anything else needs FORCE_DEPLOY.
   skip_doc_build: Only skips the doc build.
   run_mypy: DEPRECATED and ignored. mypy now runs automatically whenever a
             py.typed marker exists under the package's src/ (matching `make check`
@@ -22,14 +20,10 @@ def call(Map config = [:]){
             With uv_lock, these are the extras to sync, separated by commas, and
             empty/omitted means no extras.
   uv_lock: Build the environment from the repo's committed uv.lock with `uv sync`,
-            instead of a conda environment and `make install`. Standalone repos only,
-            and not with deployable.
+            instead of a conda environment and `make install`. Standalone repos only.
   uv_git_credentials_id: With uv_lock, the Jenkins credential that uv uses to clone
             git sources in uv.lock from private repos. Empty/omitted clones without
             credentials, which works only for public repos.
-  github_credentials_id: Jenkins credential ID to use during the deploy stage when pushing
-            the release tag (only consulted when `deployable: true`). Empty/omitted falls
-            back to the credential configured on the Multibranch Pipeline's branch source.
   */
 
   // Handle config arguments
@@ -39,13 +33,11 @@ def call(Map config = [:]){
     'test_types',
     'requires_slurm',
     'weekly_tests',
-    'deployable',
     'skip_doc_build',
     'run_mypy',
     'env_reqs',
     'uv_lock',
-    'uv_git_credentials_id',
-    'github_credentials_id'
+    'uv_git_credentials_id'
   ]
 
   def scheduled_branches = config.scheduled_branches ?: []
@@ -53,7 +45,6 @@ def call(Map config = [:]){
   def test_types = config.test_types ?: ['all']
   def requires_slurm = config.requires_slurm ?: false
   def weekly_tests = (config?.weekly_tests == true) || (requires_slurm == "weekly")
-  def is_deployable = (config?.deployable == true)
   def skip_doc_build = (config?.skip_doc_build == true)
   // DEPRECATED: run_mypy no longer controls anything. mypy runs in checkFormatting
   // whenever a py.typed marker exists under src/. Accepted for backward compatibility.
@@ -67,9 +58,6 @@ def call(Map config = [:]){
   // Opt-in, so a repo that commits a uv.lock for local use does not switch by accident.
   def use_uv_lock = (config?.uv_lock == true)
   def uv_git_credentials_id = config.uv_git_credentials_id ?: ""
-  // Optional override for the GitHub credential used for git push during deploy.
-  // When empty, deployPackage() falls back to the credential from scm (branch source).
-  def github_credentials_id = config.github_credentials_id ?: ""
 
   // task_node, conda_env_dir, and run_weekly are resolved in the Initialization
   // stage after user parameters are available (needed for RUN_WEEKLY override).
@@ -85,7 +73,6 @@ def call(Map config = [:]){
   echo "  test_types: ${test_types}"
   echo "  requires_slurm: ${requires_slurm}"
   echo "  weekly_tests: ${weekly_tests}"
-  echo "  is_deployable: ${is_deployable}"
   echo "  skip_doc_build: ${skip_doc_build}"
   echo "  env_reqs: ${env_reqs}"
   echo "  uv_lock: ${use_uv_lock}"
@@ -106,9 +93,6 @@ def call(Map config = [:]){
   pipeline {
     environment {
         IS_CRON = "${currentBuild.buildCauses.toString().contains('TimerTrigger')}"
-        // Jenkins starting a build because it found a new commit. Today that is the
-        // branch scan; BranchEventCause covers a webhook if one is ever wired up.
-        IS_NEW_COMMIT = "${currentBuild.buildCauses.toString().contains('BranchIndexingCause') || currentBuild.buildCauses.toString().contains('BranchEventCause')}"
         CRON_SCHEDULE = "${cron_schedule}"
         // defaults for conda and pip are a local scratch directory /svc-simsci for improved speed.
         // In the past, we used the cluster filesystem which is much slower.
@@ -137,11 +121,6 @@ def call(Map config = [:]){
     }
 
     parameters {
-      booleanParam(
-        name: "FORCE_DEPLOY",
-        defaultValue: false,
-        description: "Whether to deploy from this build of the default branch. Only builds Jenkins starts for a new commit deploy on their own; set this to release from a build you started by hand."
-      )
       booleanParam(
         name: "RUN_SLOW",
         defaultValue: false,
@@ -194,9 +173,6 @@ def call(Map config = [:]){
             if (!test_types.every { ['all', 'e2e', 'unit', 'integration'].contains(it) }) {
               error("test_types must be a subset of ['all', 'e2e', 'unit', 'integration']")
             }
-            if (use_uv_lock && is_deployable) {
-              error("uv_lock cannot be combined with deployable: Jenkins does not deploy from a uv repo.")
-            }
             if (uv_git_credentials_id && !use_uv_lock) {
               error("uv_git_credentials_id only applies with uv_lock: true.")
             }
@@ -216,9 +192,9 @@ def call(Map config = [:]){
               error("uv_lock is for standalone repos only, not monorepo libs (${env.PACKAGE_SUBDIR}).")
             }
             python_versions = get_python_versions(WORKSPACE, GIT_URL, env.PACKAGE_SUBDIR)
-            // Derive the deploy/docs version as the last entry in the list
-            PYTHON_DEPLOY_VERSION = python_versions[-1]
-            echo "Python deploy version (inferred): ${PYTHON_DEPLOY_VERSION}"
+            // Build the docs with the last entry in the list
+            PYTHON_DOCS_VERSION = python_versions[-1]
+            echo "Python docs version (inferred): ${PYTHON_DOCS_VERSION}"
 
             // Weekly tests run on Sunday cron builds, or when the user sets RUN_WEEKLY.
             // Only packages that declare weekly_tests get RUNWEEKLY=1 and the "[weekly]" label.
@@ -351,37 +327,10 @@ def call(Map config = [:]){
                         tests = test_types.collect { "test-${it}" }
                         buildStages.runTests(tests, run_weekly)
 
-                        if (PYTHON_VERSION == PYTHON_DEPLOY_VERSION) {
+                        if (PYTHON_VERSION == PYTHON_DOCS_VERSION) {
                           if (!skip_doc_build) {
                             buildStages.buildDocs()
                             buildStages.testDocs()
-                          }
-                          
-                          stage("Build and Deploy - Python ${pythonVersion}") {
-                            def canDeploy = env.IS_NEW_COMMIT.toBoolean() || params.FORCE_DEPLOY
-                            if (is_deployable &&
-                              (env.BRANCH == "main") &&
-                              has_deployable_change()) {
-                              if (!canDeploy) {
-                                echo "Skipping deploy: Jenkins did not start this build for a " +
-                                     "new commit. Set FORCE_DEPLOY to release from it."
-                              } else if (currentBuild.currentResult != 'SUCCESS') {
-                                // Checks no longer stop the build when they fail, so the
-                                // build can reach this point after a failed check.
-                                echo "Skipping deploy: a check failed earlier in this build " +
-                                     "(build result: ${currentBuild.currentResult})."
-                              } else {
-                                if (!has_changelog_update()) {
-                                  error "Deploy failed: Changelog does not contain a proper version update."
-                                }
-                                def deployOpts = github_credentials_id ? [gitCredentialsId: github_credentials_id] : [:]
-                                buildStages.deployPackage(deployOpts)
-
-                                if (!skip_doc_build) {
-                                  buildStages.deployDocs()
-                                }
-                              }
-                            }
                           }
                         }
                       }
