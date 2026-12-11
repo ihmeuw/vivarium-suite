@@ -17,7 +17,7 @@ def read_python_versions(lib_path: Path) -> list[str]:
     Returns
     -------
         The declared versions, or an empty list when the file is absent. Order is
-        the file's: consumers outside this package - the Jenkins deploy pipeline and
+        the file's: consumers outside this package - the Jenkins pipeline and
         ``make build-env`` - read the last entry as the canonical version, so this
         must not reorder.
     """

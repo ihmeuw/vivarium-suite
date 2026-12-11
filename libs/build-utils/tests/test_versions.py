@@ -25,7 +25,7 @@ class TestReadPythonVersions:
         assert read_python_versions(tmp_path) == []
 
     def test_preserves_declared_order(self, tmp_path: Path) -> None:
-        """Order is the file's - the Jenkins deploy reads the last entry as canonical."""
+        """Order is the file's - the Jenkins pipeline reads the last entry as canonical."""
         (tmp_path / "python_versions.json").write_text(json.dumps(["3.13", "3.11"]))
         assert read_python_versions(tmp_path) == ["3.13", "3.11"]
 
