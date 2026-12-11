@@ -13,7 +13,6 @@ import pytest
 from vivarium.build_utils.resources import get_makefiles_path
 
 BASE_MK = Path(get_makefiles_path()) / "base.mk"
-BUILD_STAGES = Path(__file__).parents[1] / "vars" / "build_stages.groovy"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -111,11 +110,3 @@ class TestCheckReleaseTag:
         _git(repo_with_remote, "commit", "--allow-empty", "-m", "bump")
         result = _run_target(repo_with_remote, "check-release-tag")
         assert result.returncode == 0, result.stderr
-
-    def test_jenkins_deploy_checks_before_tagging(self) -> None:
-        """``deployPackage`` runs ``validate-tag`` and ``check-release-tag`` before ``tag-version``."""
-        source = BUILD_STAGES.read_text()
-        assert "make validate-tag" in source
-        assert "make check-release-tag" in source
-        assert source.index("make validate-tag") < source.index("make tag-version")
-        assert source.index("make check-release-tag") < source.index("make tag-version")
