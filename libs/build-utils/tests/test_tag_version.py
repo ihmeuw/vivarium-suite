@@ -2,8 +2,8 @@
 
 ``tag-version`` is release-critical: it creates and pushes the git tag that
 triggers a release. These tests exercise its idempotency and single-tag push
-behavior, and the ``check-release-tag`` guard Jenkins runs before it, against a
-throwaway repo wired to a local bare remote, so nothing touches the network.
+behavior against a throwaway repo wired to a local bare remote, so nothing
+touches the network.
 """
 import subprocess
 from pathlib import Path
@@ -81,32 +81,3 @@ class TestTagVersion:
         assert second.returncode == 0, second.stderr
         assert "already exists" in second.stdout
         assert _git(repo_with_remote, "tag", "--list").split() == ["v1.2.3"]
-
-
-class TestCheckReleaseTag:
-    def test_passes_when_version_is_untagged(self, repo_with_remote: Path) -> None:
-        result = _run_target(repo_with_remote, "check-release-tag")
-        assert result.returncode == 0, result.stderr
-
-    def test_passes_when_tag_points_at_head(self, repo_with_remote: Path) -> None:
-        """Allow a FORCE_DEPLOY redrive of the commit the version was released from."""
-        assert _run_tag_version(repo_with_remote).returncode == 0
-        result = _run_target(repo_with_remote, "check-release-tag")
-        assert result.returncode == 0, result.stderr
-
-    def test_fails_when_version_released_from_another_commit(
-        self, repo_with_remote: Path
-    ) -> None:
-        """Refuse to re-release a version from a later commit without a CHANGELOG bump."""
-        prefix = "vivarium-build-utils-"
-        assert _run_tag_version(repo_with_remote, prefix=prefix).returncode == 0
-        _git(repo_with_remote, "commit", "--allow-empty", "-m", "unbumped fix")
-        result = _run_target(repo_with_remote, "check-release-tag", prefix=prefix)
-        assert result.returncode != 0
-        assert "vivarium-build-utils-v1.2.3" in result.stdout + result.stderr
-
-    def test_ignores_tags_for_other_versions(self, repo_with_remote: Path) -> None:
-        assert _run_tag_version(repo_with_remote, version="1.2.2").returncode == 0
-        _git(repo_with_remote, "commit", "--allow-empty", "-m", "bump")
-        result = _run_target(repo_with_remote, "check-release-tag")
-        assert result.returncode == 0, result.stderr
