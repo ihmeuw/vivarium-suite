@@ -20,9 +20,9 @@ BASE_PERF_INDEX_COLS = ["host", "job_number", "task_number", "draw", "seed"]
 # The number of scenario columns beyond which we shorten the scenarios to a single string
 COMPOUND_SCENARIO_COL_COUNT = 2
 
-# Worker perf-log filenames produced by ``paths.build_perf_log_filename``: ``perf.`` then an
-# optional ``<array_job_id>_<array_task_id>.`` SLURM segment, then the 16-hex task-id hash.
-PERF_LOG_PATTERN = re.compile(r"^perf\.(?:\d+_\d+\.)?[0-9a-f]{16}\.log$")
+# Worker perf-log file names from ``paths.build_perf_log_path``: ``perf.``, then the
+# ``<array_job_id>_<array_task_id>.`` SLURM segment, then the 16-hex task-id hash.
+PERF_LOG_PATTERN = re.compile(r"^perf\.\d+_\d+\.[0-9a-f]{16}\.log$")
 
 
 class PerformanceSummary:
@@ -48,7 +48,7 @@ class PerformanceSummary:
 
     def get_summaries(self) -> Generator[pd.DataFrame, None, None]:
         """Generator to get all performance summary log messages in PerformanceSummary"""
-        for log in [f for f in self.log_dir.iterdir() if PERF_LOG_PATTERN.fullmatch(f.name)]:
+        for log in self.find_perf_logs():
             with log.open("r") as f:
                 count: int = 0
                 for line in f.readlines():
@@ -66,6 +66,17 @@ class PerformanceSummary:
                         yield pd.json_normalize(json.loads(message), sep="_")
 
     def to_df(self) -> pd.DataFrame:
+        """Return the perf records of all worker perf logs as one DataFrame.
+
+        Each perf record becomes one row. The ``event_`` columns are converted
+        from Unix timestamps to datetimes, and ``_scenario`` is removed from the
+        column names.
+
+        Returns
+        -------
+            The perf records, or an empty DataFrame when no perf log has a
+            record.
+        """
         perf_data: list[pd.DataFrame] = []
         for item in self.get_summaries():
             perf_data.append(item)
@@ -83,9 +94,29 @@ class PerformanceSummary:
 
     TELEMETRY_PATTERN = re.compile(r"^{\"host\".+\"job_number\".+}$")
 
+    def find_perf_logs(self) -> list[Path]:
+        """Return the worker perf logs in the direct subdirectories of ``log_dir``.
+
+        A worker writes its perf log to the ``<array_job_id>`` subdirectory of
+        ``log_dir``, next to its ``.o`` and ``.e`` logs. Only files whose names
+        match ``PERF_LOG_PATTERN`` are returned. Files directly in ``log_dir`` and
+        in deeper subdirectories are not returned.
+
+        Returns
+        -------
+            The paths of the perf logs.
+        """
+        return sorted(
+            path
+            for subdir in self.log_dir.iterdir()
+            if subdir.is_dir()
+            for path in subdir.iterdir()
+            if path.is_file() and PERF_LOG_PATTERN.fullmatch(path.name)
+        )
+
     def clean_perf_logs(self) -> None:
         """Remove all performance logs from the log_dir (after to_df has been called)"""
-        for log in [f for f in self.log_dir.iterdir() if PERF_LOG_PATTERN.fullmatch(f.name)]:
+        for log in self.find_perf_logs():
             log.unlink()
 
 

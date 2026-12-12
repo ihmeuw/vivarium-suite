@@ -1,3 +1,11 @@
+**1.2.1 - 12/11/26**
+
+- Write each worker's perf log to its SLURM array job's subdirectory of
+  ``worker_logs``, next to the task's ``.o`` and ``.e`` logs. ``vipin`` reads and
+  cleans perf logs only in these subdirectories. Remove
+  ``build_perf_log_filename`` from ``vivarium.psimulate.paths``. Use
+  ``build_perf_log_path`` instead
+
 **1.2.0 - 12/07/26**
 
 - Remove the deprecated ``--sim-verbosity 0|1|2`` option from ``psimulate run``,

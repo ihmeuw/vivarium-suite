@@ -8,7 +8,7 @@ import yaml
 from vivarium.psimulate import COMMANDS
 from vivarium.psimulate.paths import (
     InputPaths,
-    build_perf_log_filename,
+    build_perf_log_path,
     resolve_output_paths,
     resolve_run_root,
 )
@@ -18,18 +18,14 @@ LAUNCH_TIME = "2031_01_01_00_00_00"
 RESULT_DIRECTORY = Path("/results")
 
 
-def test_build_perf_log_filename_prefixes_slurm_array_id() -> None:
-    assert build_perf_log_filename(TASK_ID, "525", "3") == f"perf.525_3.{TASK_ID}.log"
+def test_build_perf_log_path_nests_array_task_under_array_job_dir() -> None:
+    """With both array ids, the path is root/<array_job_id>/perf.<A>_<a>.<hash>.log."""
+    root = Path("/logs/worker_logs")
 
-
-def test_build_perf_log_filename_falls_back_without_array_ids() -> None:
-    assert build_perf_log_filename(TASK_ID) == f"perf.{TASK_ID}.log"
-
-
-def test_build_perf_log_filename_ignores_partial_array_ids() -> None:
-    """One id without the other yields the legacy name, never a malformed ``525_.`` prefix."""
-    assert build_perf_log_filename(TASK_ID, "525", "") == f"perf.{TASK_ID}.log"
-    assert build_perf_log_filename(TASK_ID, "", "3") == f"perf.{TASK_ID}.log"
+    assert (
+        build_perf_log_path(root, TASK_ID, "525", "3")
+        == root / "525" / f"perf.525_3.{TASK_ID}.log"
+    )
 
 
 @pytest.fixture()
