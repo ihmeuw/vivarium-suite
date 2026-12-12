@@ -25,7 +25,7 @@ from pathlib import Path
 from packaging.version import Version
 
 # Finds a release version in free text, such as a CHANGELOG heading. The grep
-# patterns in base.mk, release.yml, and has_changelog_update.groovy must match it.
+# patterns in base.mk and release.yml must match it.
 RELEASE_VERSION_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+(b[0-9]+)?"
 
 _STRICT_RELEASE_VERSION = re.compile(

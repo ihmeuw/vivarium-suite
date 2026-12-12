@@ -29,13 +29,11 @@ endif
 endif
 endif
 
-# Directory published under DOCS_ROOT_PATH by `deploy-docs`, 
-# the distribution name rather than the checkout directory.
+# Name of the published docs folder: the distribution name rather than the checkout directory.
 # A package with no `[project].name` must fail rather than fall back to a directory name.
 DOCS_NAME ?= $(DIST_NAME_FROM_PROJECT)
 
-# Sphinx program and docs folders used by `build-docs` and `test-docs`; `deploy-docs`
-# also uses DOCS_BUILD_DIR.
+# Sphinx program and docs folders used by `build-docs` and `test-docs`.
 # The defaults match the monorepo libraries; a repo with another docs layout overrides
 # them in its own Makefile.
 SPHINXBUILD ?= sphinx-build
@@ -101,7 +99,6 @@ help: # Curated help message
 	echo "                              (isort, black, mypy, tests, docs);"; \
 	echo "                              runs every step and summarizes failures"; \
 	echo "format                        Format code (isort and black)"; \
-	echo "manual-deploy-artifactory     Deploy package; only use if Jenkins deploy fails"; \
 	echo "model <command> [args]        Run model lineage tool (e.g., make model tree,"; \
 	echo "                              make model info v24.0)"; \
 	echo; \
@@ -128,12 +125,7 @@ help: # Curated help message
 	echo "                                      e2e, all); include RUNSLOW=true if desired"; \
 	echo "  6. build-docs                       Build documentation"; \
 	echo "  7. test-docs                        Test documentation examples"; \
-	echo "  8. Deploy the package (Artifactory only)"; \
-	echo "     a. tag-version                   Tag current version and push to git"; \
-	echo "     b. build-package                 Build the sdist and wheel with uv"; \
-	echo "     c. deploy-package-artifactory    Deploy the package to Artifactory"; \
-	echo "  9. deploy-docs                      Deploy documentation to shared server"; \
-	echo " 10. clean                            Clean build artifacts and temporary files"; \
+	echo "  8. clean                            Clean build artifacts and temporary files"; \
 	fi; \
 	echo) | less
 
@@ -166,7 +158,6 @@ debug: # Print debug information
 	@echo "DOCS_NAME:                        ${DOCS_NAME}"
 	@echo "DOCS_SOURCE_DIR:                  ${DOCS_SOURCE_DIR}"
 	@echo "DOCS_BUILD_DIR:                   ${DOCS_BUILD_DIR}"
-	@echo "PYPI_ARTIFACTORY_CREDENTIALS_USR: ${PYPI_ARTIFACTORY_CREDENTIALS_USR} "
 	@echo
 	@echo "vivarium_build_utils version:     $(shell python -c "import importlib.metadata; print(importlib.metadata.version('vivarium_build_utils'))" 2>/dev/null || echo "unknown")"
 	@echo
@@ -278,7 +269,7 @@ test-docs: # Test documentation examples
 
 .PHONY: validate-tag
 validate-tag: # Validate that the release tag matches CHANGELOG and is a valid version bump
-    # The GitHub release workflows set RELEASE_TAG or GITHUB_REF_NAME. Jenkins sets
+    # The GitHub release workflows set RELEASE_TAG or GITHUB_REF_NAME. A local run sets
     # neither, so the tag defaults to the one tag-version creates.
 	@RELEASE_TAG="$${RELEASE_TAG:-$${GITHUB_REF_NAME:-${TAG_PREFIX}v${PACKAGE_VERSION}}}" \
 		python -m vivarium.build_utils.release_version validate-tag
@@ -295,42 +286,17 @@ tag-version: # Tag current version and push to git
 		git push origin "$$tag"; \
 	fi
 
-.PHONY: check-release-tag
-check-release-tag: # Fail if this version was already released from another commit
-    # Jenkins runs this before tag-version. tag-version skips an existing tag so a
-    # FORCE_DEPLOY redrive of the released commit works, but a later commit that
-    # didn't bump CHANGELOG.rst must not re-release the same version.
-	@tag="${TAG_PREFIX}v${PACKAGE_VERSION}"; \
-	if tagged=$$(git rev-parse -q --verify "refs/tags/$$tag^{commit}"); then \
-		if [ "$$tagged" != "$$(git rev-parse HEAD)" ]; then \
-			echo "ERROR: $$tag was already released from $$tagged; bump the CHANGELOG.rst version."; \
-			exit 1; \
-		fi; \
-	fi
-
 .PHONY: build-package
 build-package: # Build the sdist and wheel with uv
 	uv build
 
 .PHONY: deploy-package-artifactory
 deploy-package-artifactory: # Deploy the package to Artifactory
-	@[ "${IHME_PYPI}" ] && echo "" > /dev/null || ( echo "IHME_PYPI is empty; cannot upload. This target is Jenkins/internal-only."; exit 1 )
+	@[ "${IHME_PYPI}" ] && echo "" > /dev/null || ( echo "IHME_PYPI is empty; cannot upload. This target is internal-only."; exit 1 )
 	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_USR}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_USR is not set, export using simsci artifactory credentials"; exit 1 )
 	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_PSW}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_PSW is not set, export using simsci artifactory credentials"; exit 1 )
 	UV_PUBLISH_USERNAME="$${PYPI_ARTIFACTORY_CREDENTIALS_USR}" UV_PUBLISH_PASSWORD="$${PYPI_ARTIFACTORY_CREDENTIALS_PSW}" \
 		uv publish --publish-url ${IHME_PYPI} dist/*
-
-.PHONY: deploy-docs
-deploy-docs: # Deploy documentation to shared server
-	@[ "${DOCS_ROOT_PATH}" ] && echo "" > /dev/null || ( echo "DOCS_ROOT_PATH is not set"; exit 1 )
-	@[ "${DOCS_NAME}" ] && echo "" > /dev/null || ( echo "DOCS_NAME is empty; add a [project] name to pyproject.toml or pass DOCS_NAME explicitly"; exit 1 )
-	@case "${DOCS_NAME}" in *[@/]*) echo "DOCS_NAME '${DOCS_NAME}' looks like a Jenkins workspace name rather than a package name; refusing to publish"; exit 1 ;; esac
-	mkdir -m 0775 -p ${DOCS_ROOT_PATH}/${DOCS_NAME}/${PACKAGE_VERSION}
-	cp -R $(DOCS_BUILD_DIR)/html/* ${DOCS_ROOT_PATH}/${DOCS_NAME}/${PACKAGE_VERSION}
-	chmod -R 0775 ${DOCS_ROOT_PATH}/${DOCS_NAME}/${PACKAGE_VERSION}
-    # A beta's docs are published under its version but never become "current".
-	@case "${PACKAGE_VERSION}" in *b*) echo "Beta ${PACKAGE_VERSION}: not updating the 'current' link." ;; \
-		*) cd ${DOCS_ROOT_PATH}/${DOCS_NAME} && ln -nsfv ${PACKAGE_VERSION} current ;; esac
 
 .PHONY: clean
 clean: # Clean build artifacts and temporary files
@@ -353,14 +319,6 @@ format: # Format code (isort and black)
 	isort $(LOCATIONS)
 	black $(LOCATIONS)
 
-.PHONY: manual-deploy-artifactory
-manual-deploy-artifactory: # Deploy package; only use if Jenkins deploy fails
-	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_USR}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_USR is not set, export using simsci artifactory credentials"; exit 1 )
-	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_PSW}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_PSW is not set, export using simsci artifactory credentials"; exit 1 )
-	make build-package
-	make tag-version
-	make deploy-package-artifactory
-	
 # Model lineage tool - analyze git tag relationships
 # Usage: make model <command> [args]
 # Commands: list, base, contains, ancestors, check, matrix, tree, info, help
