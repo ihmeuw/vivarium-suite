@@ -68,15 +68,6 @@ def resolve_run_root(
     return result_directory
 
 
-def build_perf_log_filename(task_id: str, array_job_id: str, array_task_id: str) -> str:
-    """Return the worker perf-log file name ``perf.<array_job_id>_<array_task_id>.<task_id>.log``.
-
-    The ``<array_job_id>_<array_task_id>`` part is the id that Jobmon also puts
-    in the names of the task's ``.o`` and ``.e`` logs.
-    """
-    return f"perf.{array_job_id}_{array_task_id}.{task_id}.log"
-
-
 def build_perf_log_path(
     worker_logging_root: Path,
     task_id: str,
@@ -86,9 +77,10 @@ def build_perf_log_path(
     """Return the path a worker writes its perf log to.
 
     The log goes in the ``<array_job_id>`` subdirectory of
-    ``worker_logging_root``. Jobmon writes the task's ``.o`` and ``.e`` logs to
-    the same subdirectory. The file name comes from
-    :func:`build_perf_log_filename`.
+    ``worker_logging_root`` and is named
+    ``perf.<array_job_id>_<array_task_id>.<task_id>.log``. Jobmon writes the
+    task's ``.o`` and ``.e`` logs to the same subdirectory, with the same
+    ``<array_job_id>_<array_task_id>`` id in their names.
 
     Parameters
     ----------
@@ -105,7 +97,7 @@ def build_perf_log_path(
     -------
         The path of the worker's perf log.
     """
-    filename = build_perf_log_filename(task_id, array_job_id, array_task_id)
+    filename = f"perf.{array_job_id}_{array_task_id}.{task_id}.log"
     return worker_logging_root / array_job_id / filename
 
 

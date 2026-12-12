@@ -8,7 +8,6 @@ import yaml
 from vivarium.psimulate import COMMANDS
 from vivarium.psimulate.paths import (
     InputPaths,
-    build_perf_log_filename,
     build_perf_log_path,
     resolve_output_paths,
     resolve_run_root,
@@ -17,10 +16,6 @@ from vivarium.psimulate.paths import (
 TASK_ID = "0123456789abcdef"
 LAUNCH_TIME = "2031_01_01_00_00_00"
 RESULT_DIRECTORY = Path("/results")
-
-
-def test_build_perf_log_filename_prefixes_slurm_array_id() -> None:
-    assert build_perf_log_filename(TASK_ID, "525", "3") == f"perf.525_3.{TASK_ID}.log"
 
 
 def test_build_perf_log_path_nests_array_task_under_array_job_dir() -> None:
