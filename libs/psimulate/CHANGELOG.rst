@@ -1,4 +1,4 @@
-**1.2.1 - 12/09/26**
+**1.2.1 - 12/11/26**
 
 - Write each worker's perf log to its SLURM array job's subdirectory of
   ``worker_logs``, next to the task's ``.o`` and ``.e`` logs. ``vipin`` reads and
