@@ -34,6 +34,7 @@ from tests.bridge.helpers import (
     stable,
 )
 from tests.frontend.pipelines import pipeline_of
+from vivarium.dagger.backend.build import BRIDGE_PLUGIN
 from vivarium.dagger.backend.lock import RUN_LOCK_NAME, RunLocked
 from vivarium.dagger.backend.nodes import file_node
 from vivarium.dagger.backend.task import Task
@@ -365,7 +366,8 @@ def test_a_missing_plugin_and_an_unknown_step_come_before_a_missing_project(
     missing = _project_error(pipeline)
 
     assert "No step named 'nope'" in str(unknown), str(unknown)
-    assert "its pytask plugin is not registered" in str(missing), str(missing)
+    assert BRIDGE_PLUGIN in str(missing), str(missing)
+    assert "pip install -e" in str(missing), str(missing)
     for error in (unknown, missing):
         assert "Pipeline(resources=" not in str(error), str(error)
     assert fake_jobmon.plans == []

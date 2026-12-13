@@ -118,7 +118,7 @@ def run_definition(
     queue: str | None = None,
     max_attempts: int | None = None,
 ) -> None:
-    """Run every step of ``definition``, or only ``until`` and the steps they need.
+    """Run each out-of-date step of ``definition``, or only those ``until`` needs.
 
     Errors end the command with a message on standard error and an exit status. It is 2
     if the definition or the command is wrong, or, for a run through Jobmon, if Jobmon
@@ -283,8 +283,7 @@ def force_definition(
 
     ``definition``, ``local``, ``project``, ``queue`` and ``max_attempts`` and the
     errors are as for :func:`run_definition`. ``steps`` names the steps to run even if
-    they are up to date. In this alpha every step is out of date, so this runs every step, as
-    :func:`run_definition` does.
+    they are up to date.
     """
     try:
         pipeline = _load(definition)

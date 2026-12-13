@@ -9,8 +9,9 @@ inputs and hands the steps to
 `pytask <https://pytask-dev.readthedocs.io/en/stable/>`_, which runs them in order, in
 this process or on the cluster through Jobmon. The ``dagger`` command plans, runs,
 forces, shows and draws the steps of a pipeline definition (see
-:ref:`pipeline_definitions` and :ref:`command_reference`). This version is an alpha that runs every step of a pipeline
-definition on every run, as :ref:`what_the_alpha_does` describes.
+:ref:`pipeline_definitions` and :ref:`command_reference`). A run skips a step whose code,
+declared files and parameters are unchanged. This version is an alpha, and
+:ref:`what_the_alpha_does` says which steps it runs on every build.
 
 ``dagger`` also runs a pipeline that a YAML file describes, as one Jobmon workflow on
 the cluster (see :ref:`dagger <dagger>`). The YAML runner is supported and gets no new

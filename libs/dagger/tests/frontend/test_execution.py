@@ -7,18 +7,19 @@ import subprocess
 import sys
 import traceback
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
-from pytask import ExitCode, NodeNotFoundError, TaskOutcome
+from pytask import ExitCode, NodeNotFoundError, PathNode, TaskOutcome
 
 import vivarium.dagger.frontend.execution
 from tests.backend.order_names import EIGHT, TEN
 from tests.frontend.notebooks import broken_env, recorded_errors, write_source_notebook
 from tests.frontend.pipelines import pipeline_of
-from vivarium.dagger.backend.build import TaskExited
+from vivarium.dagger.backend.build import BRIDGE_PLUGIN, TaskExited
 from vivarium.dagger.backend.nodes import file_node
 from vivarium.dagger.backend.plan import Reason, StepPlan
 from vivarium.dagger.backend.task import Task
@@ -455,9 +456,13 @@ def test_two_failing_steps_are_both_reported_and_the_first_is_the_cause(
 
 
 def test_a_failure_raised_by_pytask_keeps_the_full_traceback(tmp_path: Path) -> None:
-    """A failure with no user frame (an input deleted after definition) is still StepFailed, with its full traceback."""
+    """A failure with no user frame (an input that is a plain pytask PathNode, deleted after definition, which pytask itself reports) is still StepFailed, with its full traceback."""
     fixture = build_fixture(tmp_path)
-    pipeline = _pipeline(fixture)
+    # dagger fails a step for a missing declared file itself; pytask still does it for a
+    # node of its own.
+    mid, final = fixture.tasks
+    mid = replace(mid, inputs={"raw": PathNode.from_path(fixture.inputs["raw"].resolve())})
+    pipeline = pipeline_of([mid, final], fixture.state)
     assert run(pipeline) == dict.fromkeys(fixture.steps, TaskOutcome.SUCCESS)
     fixture.inputs["raw"].unlink()
 
@@ -985,14 +990,16 @@ def test_an_error_left_by_an_earlier_run_is_not_reported_as_this_runs(tmp_path: 
 def test_a_notebook_step_that_does_not_write_an_output_keeps_the_generic_description(
     tmp_path: Path,
 ) -> None:
-    """A notebook that finishes without writing a declared output makes StepFailed's line give pytask's NodeNotFoundError type and message, as before."""
+    """A notebook that finishes without writing a declared output makes StepFailed's line give the NodeNotFoundError type and message, with the step named once."""
     pipeline = _notebook_pipeline(tmp_path, body="pass")
 
     error = _step_failed(pipeline)
 
     failure = error.failures["summarize"]
     assert isinstance(failure, NodeNotFoundError)
-    assert str(error) == f"Step 'summarize' failed: NodeNotFoundError: {failure}"
+    described = str(failure).removeprefix("Step 'summarize': ")
+    assert described != str(failure)
+    assert str(error) == f"Step 'summarize' failed: NodeNotFoundError: {described}"
     assert recorded_errors(_executed(pipeline)) == []
 
 
@@ -1342,21 +1349,24 @@ def test_step_exited_is_exported_from_the_frontend() -> None:
     assert "StepExited" in frontend.__all__
 
 
-@pytest.mark.usefixtures("without_bridge_plugin")
-def test_run_with_jobmon_but_no_bridge_plugin_raises_before_force_touches_the_lockfile(
-    tmp_path: Path,
+@pytest.mark.parametrize("flags", [{}, {"jobmon": True}], ids=["local", "jobmon"])
+def test_run_without_the_plugin_raises_before_force_touches_the_lockfile(
+    tmp_path: Path, request: pytest.FixtureRequest, flags: dict[str, Any]
 ) -> None:
-    """run(force=..., jobmon=True) without the bridge's plugin raises PipelineError, chained from
-    the backend's ValueError, and leaves pytask.lock byte-identical."""
+    """run(force=...), local or with jobmon=True, without dagger's pytask plugin raises PipelineError that names the plugin's module and the reinstall command, chained from the backend's ValueError, and leaves pytask.lock byte-identical."""
     fixture = build_fixture(tmp_path)
     pipeline = _pipeline(fixture, stable=True)
     run(pipeline)
     lockfile = fixture.state / "pytask.lock"
     before = lockfile.read_bytes()
+    # The first build needs the plugin, so it is taken away only now.
+    request.getfixturevalue("without_bridge_plugin")
 
-    with pytest.raises(PipelineError, match="its pytask plugin is not registered") as excinfo:
-        run(pipeline, force=["mid.parquet"], jobmon=True)
+    with pytest.raises(PipelineError) as excinfo:
+        run(pipeline, force=["mid.parquet"], **flags)
 
+    assert BRIDGE_PLUGIN in str(excinfo.value)
+    assert "pip install -e" in str(excinfo.value)
     assert isinstance(excinfo.value.__cause__, ValueError)
     assert excinfo.value.exit_code is None
     assert lockfile.read_bytes() == before
@@ -1438,26 +1448,47 @@ def test_step_failed_keeps_a_prefix_that_names_another_step(tmp_path: Path) -> N
     assert f"Step 'y': {_REFUSAL}" in message, message
 
 
-def test_plan_after_a_root_input_is_deleted_names_the_step_and_the_path(
-    tmp_path: Path,
-) -> None:
-    """plan() of a pipeline whose root input file was deleted after the reading step was added raises PipelineError whose message names the reading step and the missing file's path."""
-    raw = tmp_path / "raw.parquet"
-    _constant().to_parquet(raw)
-    p = Pipeline(
-        tmp_path / "out", "run1", root_inputs={"raw.parquet": raw}, state=tmp_path / "state"
+class _BrokenNode:
+    """In-memory node whose state cannot be read, so a plan fails the step that needs it."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.attributes: dict[Any, Any] = {}
+
+    @property
+    def signature(self) -> str:
+        return f"broken:{self.name}"
+
+    def state(self) -> str | None:
+        raise RuntimeError(f"cannot read the state of {self.name}")
+
+    def load(self, is_product: bool = False) -> Any:
+        return self
+
+    def save(self, value: Any) -> None:
+        raise NotImplementedError
+
+
+def test_a_plan_that_fails_names_the_step_and_its_error(tmp_path: Path) -> None:
+    """plan() of a pipeline with a hand-built step that depends on a node whose state cannot be read raises PipelineError whose message names that step and gives the node's error."""
+    p = Pipeline(tmp_path / "out", "run1", state=tmp_path / "state")
+    p.add_task(
+        Task(
+            name="reader",
+            run="true",
+            inputs={"source": _BrokenNode("broken:reader")},
+            outputs={"more": file_node(tmp_path / "out" / "run1" / "more.txt")},
+            resources={},
+            env=None,
+        )
     )
-    p.add_python_step(
-        _increment, inputs={"source": "raw.parquet"}, outputs="more.parquet", name="reader"
-    )
-    raw.unlink()
 
     with pytest.raises(PipelineError) as info:
         plan(p)
 
     message = str(info.value)
     assert "Step 'reader'" in message, message
-    assert raw.resolve().as_posix() in message, message
+    assert "cannot read the state of broken:reader" in message, message
 
 
 # Step order

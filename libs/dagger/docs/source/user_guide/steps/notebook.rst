@@ -80,8 +80,8 @@ the notebook's metadata names is not used. Without ``env``, the step uses the
 environment that ``dagger`` runs in, which the example names as ``sys.prefix``; that
 environment must then have ``papermill`` and ``ipykernel``.
 
-Like every step in the alpha, a notebook step runs on every build (see
-:ref:`what_the_alpha_does`). ``resources=`` sets the step's compute resources for a run
+A notebook step runs on every build, because ``dagger`` does not follow the code that a
+notebook runs (see :ref:`what_the_alpha_does`). ``resources=`` sets the step's compute resources for a run
 through Jobmon, as for the other steps (see :ref:`compute_resources`).
 
 When the notebook raises an error, the step fails, and ``dagger``'s line for it names

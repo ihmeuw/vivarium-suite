@@ -16,9 +16,10 @@ and runs the steps in order with ``pytask``, either in its own process or as one
 workflow on a Slurm cluster. ``dagger`` also runs a workflow described in a YAML file
 (see `Workflows in a YAML file`_ below).
 
-This version is an alpha that runs every step on every run, as
+A run skips a step whose code, declared files and parameters are unchanged. This version
+is an alpha, and
 `What the alpha does <https://vivarium-dagger.readthedocs.io/en/latest/concepts/alpha.html>`_
-explains.
+says which steps it runs on every build.
 
 **Supported Python versions: 3.11, 3.12, 3.13**
 
@@ -104,8 +105,8 @@ step runs a shell command, a notebook step runs a notebook with papermill, and a
 simulation step runs ``psimulate run``. These three can run in another environment,
 named by ``env``.
 
-Plan the run, then run every step in this process, or only the steps that a named
-step needs:
+Plan the run, then run every step that is out of date in this process, or only those
+that a named step needs:
 
 .. code-block:: console
 
@@ -117,8 +118,8 @@ A simulation step runs ``psimulate``, which works only on a compute node, so a
 ``--local`` run that includes ``sims/model`` must start in a Slurm allocation; the
 ``--until adults`` run does not include it.
 
-``dagger force -c pipeline.py --local population`` runs the named steps; in the alpha it
-runs the same steps as ``dagger run``. ``dagger inspect steps`` prints what each step reads,
+``dagger force -c pipeline.py --local population`` runs the named steps even when they
+are up to date, with every other step that is out of date. ``dagger inspect steps`` prints what each step reads,
 writes and runs, and ``dagger inspect graph`` draws the steps and the files between them.
 
 Without ``--local``, ``dagger run`` and ``dagger force`` run each step on a compute node

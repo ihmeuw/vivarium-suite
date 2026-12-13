@@ -40,11 +40,18 @@ another step's output, or on a root input or a folder that holds one is refused 
 is added. A file outside the run is a root input. The
 pipeline's root, the directory that holds its pytask state, is
 ``<output root>/.dagger/<run name>``, so two runs under one output root whose run names
-name different directories, neither inside the other, keep separate state. Pass
+name different directories, neither inside the other, keep separate state. The state is
+pytask's configuration file, its lockfile ``pytask.lock``, and its caches of file hashes
+and of step runtimes; a build through Jobmon adds the run lock ``run.lock`` and
+``.pytask/jobmon``; ``dagger`` writes no
+``pytask.sqlite3``. Pass
 ``state=`` to the ``Pipeline`` to put the root somewhere else; it must be an absolute
 path, so that the state does not depend on the directory ``dagger`` is run from. Building
 the output root from the definition file's own location, as the example below does, keeps
-the outputs and the state next to the definition.
+the outputs and the state next to the definition. Pass ``repository_root=`` to name the
+top directory of the repository that holds the pipeline's code; ``dagger`` needs it to
+tell whether a step's code changed, and so whether the step can be skipped (see
+:ref:`python_step_code`).
 
 The run's output directory, ``<output root>/<run name>``, can be a symbolic link to a
 directory inside the output root. A ``Pipeline`` whose run directory a symbolic link puts

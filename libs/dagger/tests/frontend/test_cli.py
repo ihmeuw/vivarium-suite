@@ -40,7 +40,7 @@ from vivarium.dagger.backend.wiring import FileRegistry, WiringError
 from vivarium.dagger.cli import dagger
 from vivarium.dagger.frontend import cli as frontend_cli
 from vivarium.dagger.frontend import load_pipeline
-from vivarium.dagger.frontend.builder import _PipelineSnapshot
+from vivarium.dagger.frontend.builder import _PipelineSnapshot, freeze
 from vivarium.dagger.frontend.execution import _plan, _run
 from vivarium.dagger.frontend.python_step import python_step
 from vivarium.dagger.harness import FakeJobmon, Perturbed
@@ -957,7 +957,7 @@ def test_pytask_stopping_without_a_recorded_error_exits_one_with_a_readable_mess
 
 
 def test_plan_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> None:
-    """'dagger inspect plan -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per out-of-date step, naming files as "file '<key>'" and code as "code of '<step>'", with no absolute path, then an '<n> of <m> steps would run.' line."""
+    """'dagger inspect plan -c def.py' of a chain added with the step methods exits 0 and prints one 'run <step>: <reasons>' line per out-of-date step, naming files as "file '<key>'" and code as "code of '<step>'", then an '<n> of <m> steps would run.' line; the pipeline declares no repository root, so the code reason of step 'a' has a detail in parentheses that says its starting file is outside the repository root, and the only absolute path printed is the one in a code detail."""
     path = _write_definition(tmp_path, _KEYED_CHAIN)
 
     result = _invoke("inspect plan", str(path))
@@ -969,9 +969,11 @@ def test_plan_prints_one_line_per_step_in_file_key_terms(tmp_path: Path) -> None
     assert lines[0].startswith("run  a: ")
     assert "code of 'a'" in lines[0]
     assert "file 'a.parquet'" in lines[0]
+    assert "outside the repository root" in lines[0]
     assert lines[3] == "3 of 3 steps would run."
-    assert str(tmp_path) not in result.output
-    assert str(tmp_path.resolve()) not in result.output
+    without_details = re.sub(r" \([^()]*\)", "", result.output)
+    assert str(tmp_path) not in without_details
+    assert str(tmp_path.resolve()) not in without_details
 
 
 def test_plan_writes_no_output_and_prints_no_pytask_output(tmp_path: Path) -> None:
@@ -1320,6 +1322,16 @@ def test_every_command_in_the_docs_page_exits_zero(tmp_path: Path) -> None:
     assert jobmon.plans, "no command on the pages bound a plan"
 
 
+def _lines_with_sorted_reasons(text: str) -> list[tuple[str, list[str]]]:
+    """Return each line of a printed plan as its start and its reasons, sorted."""
+    # pytask gives a step's reasons in an order that differs between processes.
+    lines = []
+    for line in text.splitlines():
+        start, _, reasons = line.partition(": ")
+        lines.append((start, sorted(reasons.split("; "))))
+    return lines
+
+
 def test_the_quickstart_runs_as_its_page_shows(tmp_path: Path) -> None:
     """Each '$ dagger ...' line of docs/source/tutorials/quickstart.rst, run in order in tmp_path on a copy of tests/frontend/pipeline_example/pipeline.py, exits 0; the first plan and 'dagger inspect steps' print the page's two samples, with the sample's folder replaced by tmp_path; the run folder holds the three files the page lists, summary.csv holds the page's two lines, and graph.mmd is the sample of the page on plan, show and graph."""
     page = (_USER_GUIDE.parent / "tutorials" / "quickstart.rst").read_text()
@@ -1339,7 +1351,10 @@ def test_the_quickstart_runs_as_its_page_shows(tmp_path: Path) -> None:
             assert result.exit_code == 0, f"$ dagger {command}\n{_describe(result)}"
             printed.setdefault(" ".join(shlex.split(command)[:2]), result.stdout)
 
-    assert printed["inspect plan"] == _literal_block(page, "first run, it prints::")
+    sample = _literal_block(page, "first run, it prints::")
+    assert _lines_with_sorted_reasons(printed["inspect plan"]) == _lines_with_sorted_reasons(
+        sample.replace(_DOCS_ROOT, str(tmp_path.resolve()))
+    )
     show = _literal_block(page, f"``{_DOCS_ROOT}``, it prints::")
     assert printed["inspect steps"] == show.replace(_DOCS_ROOT, str(tmp_path.resolve()))
     run = tmp_path / "output" / "example"
@@ -2551,17 +2566,17 @@ def test_the_command_example_plans_every_step_before_its_first_run(tmp_path: Pat
 
 
 def test_editing_the_command_example_script_makes_plan_name_it(tmp_path: Path) -> None:
-    """With the copy's pipeline loaded by load_pipeline and frozen with a stable code identity on each step, after a successful _run() an edit to the copied select_adults.py makes _plan() report that adults would run with "file 'select_adults.py'" among its reasons."""
-    pipeline = stable_snapshot(load_pipeline(str(_copy_command_example(tmp_path))))
+    """With the copy's pipeline loaded by load_pipeline and frozen, after a successful _run() a code edit to the copied select_adults.py makes _plan() report that adults would run with "code of 'adults'" among its reasons."""
+    pipeline = freeze(load_pipeline(str(_copy_command_example(tmp_path))))
     assert _run(pipeline) == dict.fromkeys(_EXAMPLE_STEPS, TaskOutcome.SUCCESS)
 
-    with Perturbed(tmp_path / "select_adults.py", b"\n# An edit.\n"):
+    with Perturbed(tmp_path / "select_adults.py", b"\nEDITED = True\n"):
         plan = {step.name: step for step in _plan(pipeline)}
 
     adults = plan["adults"]
     assert adults.would_run
     nodes = [reason.node for reason in adults.reasons]
-    assert "file 'select_adults.py'" in nodes, adults.reasons
+    assert "code of 'adults'" in nodes, adults.reasons
 
 
 # The several outputs example (MIC-7827)

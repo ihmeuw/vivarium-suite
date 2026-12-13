@@ -8,9 +8,9 @@ This page covers problems that people meet when they run a pipeline definition w
 ``dagger``, most of them in a run through Jobmon. Each section gives what you see, why
 it happens, and what to do. :ref:`running_a_pipeline` and
 :ref:`running_through_jobmon` describe the commands. This
-version is an alpha: every step that a step method adds runs on every ``dagger run``
-and ``dagger force``, and after a failure or an interruption the next run runs every
-such step again. :ref:`what_the_alpha_does` says what this means. Long
+version is an alpha, and :ref:`what_the_alpha_does` says which steps run on every build.
+After a failure or an interruption, the next run skips each step that was recorded and is
+still up to date, and runs the others. Long
 messages below are wrapped to fit the page; ``dagger`` prints each one on one line.
 
 .. contents::
@@ -21,8 +21,9 @@ The run stopped when the allocation ended or the session closed
 ---------------------------------------------------------------
 
 In a run through Jobmon, the ``dagger`` process plans the run, submits the steps as one
-Jobmon workflow, and then waits until the whole workflow ends. It records the steps'
-results in the pipeline's state only when the wait ends.
+Jobmon workflow, and then waits until the whole workflow ends. While it waits, it
+records each step's result in the pipeline's state a few seconds after the step finishes,
+and it records any remaining step when the wait ends.
 
 In a Slurm allocation whose end time Slurm gives in ``SLURM_JOB_END_TIME``, as it does
 in batch jobs and ``srun`` sessions, ``dagger`` by default lets Jobmon run for the time
@@ -79,7 +80,9 @@ plain ``kill <pid>`` thus does nothing in this phase, however often you send it.
 that a script starts in the background can have SIGINT ignored, and then only
 ``kill -9 <pid>`` stops it.
 
-If the process is killed outright, it prints nothing and records nothing.
+If the process is killed outright, it prints nothing. The steps that it had already
+recorded stay recorded, and a step that finished in the last few seconds before the kill
+is not recorded.
 
 Which of these happens depends on how you started ``dagger``. At the time limit, Slurm
 sends SIGTERM only to the job's own process, and kills it 30 seconds later. ``dagger``
@@ -87,11 +90,11 @@ is the job's own process when a batch script starts it with ``exec``, or when yo
 it with ``exec`` in an interactive ``srun --pty bash`` shell. A ``dagger`` command that
 you type into that shell without ``exec`` gets no signal and is killed 30 seconds after
 the limit, so only the 300-second margin and the stop at half of it let it record
-results. If the connection of an interactive ``srun --pty`` session drops, Slurm kills
+the steps that finished last. If the connection of an interactive ``srun --pty`` session drops, Slurm kills
 ``dagger`` at once, with no signal.
 
-In the alpha, after any of these stops the next run runs every step again, including
-the steps that finished. ``dagger`` does not cancel the workflow,
+After any of these stops, the next run skips each recorded step that is still up to
+date and runs the others. ``dagger`` does not cancel the workflow,
 so its jobs that already started keep running and writing outputs. The next run warns
 about them:
 
@@ -210,26 +213,28 @@ From Python, do the same before you call
 
    os.environ["PATH"] += os.pathsep + str(Path(sys.base_prefix) / "bin")
 
-The Jobmon bridge's plugin is not registered
---------------------------------------------
+dagger's pytask plugin is not registered
+----------------------------------------
 
-A run through Jobmon stops before it writes anything, and ``dagger`` exits with
-status 2:
+``dagger run``, ``dagger force`` and ``dagger inspect plan``, with ``--local`` or through
+Jobmon, stop before any step runs, and ``dagger`` exits with status 2:
 
 .. code-block:: text
 
-   Error: jobmon=True needs the Jobmon bridge, but its pytask plugin is not registered
-   in this environment: no 'pytask' entry point names vivarium.dagger.bridge.plugin,
-   so every step would run in this process. Reinstall vivarium-dagger; for an editable
-   install, run `pip install -e` on libs/dagger again, because one made before the
-   bridge existed lacks the entry point.
+   Error: vivarium-dagger cannot build or plan, because its pytask plugin is not
+   registered in this environment: no 'pytask' entry point names
+   vivarium.dagger.bridge.plugin, so no step's files would be checked and jobmon=True
+   would be ignored. Reinstall vivarium-dagger; for an editable install, run
+   `pip install -e` on libs/dagger again, because one made before the plugin existed
+   lacks the entry point.
 
 From Python, :func:`~vivarium.dagger.frontend.execution.run` raises
 :class:`~vivarium.dagger.frontend.execution.PipelineError` with the same message.
 
-pytask finds the bridge only through an entry point in vivarium-dagger's installed
-metadata. An editable install made before the bridge existed has no such entry point,
-and without the check, every step would run in the ``dagger`` process. To see whether
+pytask finds the plugin only through an entry point in vivarium-dagger's installed
+metadata. An editable install made before the plugin existed has no such entry point,
+and without the check, no step's files would be checked and every step of a run through
+Jobmon would run in the ``dagger`` process. To see whether
 the entry point is there:
 
 .. code-block:: console
@@ -358,8 +363,9 @@ The step's output in pytask's report ends with:
 write every output on every run (see :ref:`command_steps`). ``vivarium.artifact.Artifact`` opens an existing file and
 keeps its keys, and its ``write`` refuses a key that the file already holds. The command
 therefore finds the artifact from the earlier run and fails on the first key it writes
-again. In the alpha a command step runs on every run, so this happens on the second run
-of the pipeline. A step that failed partway, and Jobmon's next attempt at the same step,
+again. A command step with no script runs on every build, so this happens on the second
+run of the pipeline; a command step with a script fails in the same way the next time it
+is out of date. A step that failed partway, and Jobmon's next attempt at the same step,
 also start from the half-written file.
 
 Delete the artifact before you open it. In the script that the step runs:
@@ -387,8 +393,8 @@ A run with --until runs more than the named step
 ------------------------------------------------
 
 ``--until STEP`` runs ``STEP`` and every step that it depends on, directly or through
-other steps. In the alpha no step that a step method adds is ever up to date, so all of
-those steps run, on every run. Give ``--until`` more than once to run what any of the
+other steps. Each of those steps that is out of date runs, and each that is up to date
+is skipped. Give ``--until`` more than once to run what any of the
 named steps needs. To see which steps a run would include before you start it:
 
 .. code-block:: console
@@ -398,7 +404,8 @@ named steps needs. To see which steps a run would include before you start it:
 Each step that ``--until`` leaves out shows as ``skip <step>: not selected``.
 
 ``dagger force STEP`` does not narrow a run: it runs the named steps together with every
-other step, so it runs the same steps as ``dagger run``. Use ``dagger run --until`` to
+other step that is out of date, so it runs at least the steps that ``dagger run`` runs.
+Use ``dagger run --until`` to
 run part of a pipeline.
 
 In a run through Jobmon, every step of the pipeline needs a project, also the steps that

@@ -50,10 +50,13 @@ which steps a run would execute, and why. It runs no step:
 
 Before the first run, it prints::
 
-   run  population: code of 'population' has no recorded state; step 'population' has no recorded state; file 'population.parquet' is missing
+   run  population: parameters of 'population' has no recorded state; code of 'population' has no recorded state (The starting file /home/user/model/pipeline.py is outside the repository root and the source of every editable install.); step 'population' has no recorded state; file 'population.parquet' is missing
    run  adults: step 'population' would run first
    run  summary: step 'population' would run first
    3 of 3 steps would run.
+
+The path in parentheses is that of your own ``pipeline.py``; here the folder is
+``/home/user/model``.
 
 Run some of the steps
 ---------------------
@@ -89,8 +92,11 @@ Run every step
 
    $ dagger run -c pipeline.py --local
 
-This runs all three steps, also the two that ran before. This version of ``dagger`` is an
-alpha that runs every step on every run (see :ref:`what_the_alpha_does`). The folder now
+This runs all three steps, also the two that ran before. ``dagger`` skips a step that is
+up to date, but only when it can follow the step's code, and this definition does not
+name its repository root, as the detail in parentheses in the plan says. With
+``repository_root=HERE`` in the call to ``Pipeline``, this run would skip the two steps
+that ran before (see :ref:`python_step_code`). The folder now
 holds:
 
 .. code-block:: text

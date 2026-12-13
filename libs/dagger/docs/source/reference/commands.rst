@@ -6,11 +6,12 @@ The dagger command
 
 The ``dagger`` command runs a Python pipeline definition from the command line, as it
 runs a workflow YAML file (see :doc:`yaml_runner`). It can show which steps a run would
-execute and why, run every step or only the steps that a named step needs, force named
+execute and why, run every step that is out of date or only those that a named step
+needs, force named
 steps to run, print what each step reads, writes and runs, and draw the steps and the
 files between them as a graph. It is installed with ``vivarium-dagger``. This version
-is an alpha that runs every step on every run; :ref:`what_the_alpha_does` says what that
-means.
+is an alpha; :ref:`what_the_alpha_does` says which steps it can skip and which run on
+every build.
 
 ``-c/--config`` tells the two apart: a value ending in ``.yaml`` or ``.yml`` is a
 workflow YAML file, and anything else is a pipeline definition. ``dagger inspect plan``,
@@ -41,10 +42,11 @@ Each command takes ``-c/--config``, except ``dagger restart``.
    * - Command
      - What it does
    * - ``dagger run -c DEFINITION``
-     - Runs every step, or with ``--until`` only the named steps and the steps they
-       depend on. See :ref:`running_steps`.
+     - Runs every step that is out of date, or with ``--until`` only those among the
+       named steps and the steps they depend on. See :ref:`running_steps`.
    * - ``dagger force -c DEFINITION STEP...``
-     - Runs each named step, with every other step that is out of date. See
+     - Runs each named step, even when it is up to date, with every other step that is
+       out of date. See
        :ref:`forcing_a_step`.
    * - ``dagger inspect plan -c DEFINITION``
      - Shows which steps a run would execute, and why. Runs nothing. See

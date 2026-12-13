@@ -10,8 +10,8 @@ pipeline definition (``path/to/file.py`` or ``package.module``, either optionall
 followed by ``:function``), and the command uses the matching frontend. A YAML workflow
 runs through Jobmon as :doc:`/reference/yaml_runner` describes. A pipeline definition is
 run, planned, forced, shown or drawn as :doc:`/reference/commands` describes; ``run``
-and ``force`` run its steps through Jobmon, or in this process with ``--local``. In this
-alpha every step of a definition runs on every run.
+and ``force`` run its steps through Jobmon, or in this process with ``--local``. A step
+whose code, declared files and parameters are unchanged is skipped.
 
 .. click:: vivarium.dagger.cli:dagger
    :prog: dagger
@@ -184,8 +184,8 @@ def dagger() -> None:
     with the rest, and 'inspect' describes the definition without running it: 'inspect
     plan' shows which steps would run and why, 'inspect steps' prints what each step
     reads, writes and runs, and 'inspect graph' draws the steps and the files between
-    them to a file. In this alpha every step runs on every run, and only --until leaves
-    steps out.
+    them to a file. A run skips a step that is up to date, and --until leaves steps
+    out.
 
     A pipeline definition's 'run' and 'force' go through Jobmon unless given
     --local. -P/--project and -q/--queue then set the project and queue of every
@@ -262,9 +262,9 @@ def run(
 
     For a workflow YAML file, every top-level configuration value other than
     'steps' can be overridden from the command line via the corresponding flag.
-    For a pipeline definition, every step runs through Jobmon, or in this process with
-    --local, and --until runs only the named steps and the steps they depend on. In this
-    alpha a step runs even if it ran before and nothing changed.
+    For a pipeline definition, every step that is out of date runs through Jobmon, or in
+    this process with --local, and --until runs only the named steps and the steps they
+    depend on. A step whose code, declared files and parameters are unchanged is skipped.
     -P/--project, -q/--queue and -m/--max-attempts apply to a definition only when it
     runs through Jobmon. A step's own resources override -P and -q.
     """
@@ -406,8 +406,8 @@ def plan(config: Path | str, until: tuple[str, ...]) -> None:
 
     Nothing runs and no output file is written; on a pipeline that never ran, the
     pipeline's state folder and an empty output folder are created. --until plans only
-    the named steps and the steps they depend on. In this alpha every step that --until
-    does not leave out would run.
+    the named steps and the steps they depend on. A step that is up to date shows as
+    'skip <step>: unchanged'.
     """
     definition = _require_definition(click.get_current_context(), config)
     definitions.plan_definition(definition, until)
@@ -467,8 +467,7 @@ def force(
 ) -> None:
     """Run each STEP of a pipeline definition, with every other step that is out of date.
 
-    In this alpha every step is out of date, so this runs the same steps as 'run'; once a
-    step can be up to date, a named STEP will run even then. The steps run through Jobmon,
+    A named STEP runs even when it is up to date. The steps run through Jobmon,
     or in this process with --local. -P/--project, -q/--queue and -m/--max-attempts are as
     for 'run' and apply only to a run through Jobmon.
     """

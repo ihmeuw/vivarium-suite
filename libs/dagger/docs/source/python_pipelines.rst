@@ -17,7 +17,8 @@ This page was split into several pages. Its sections are now here:
 - "Running through Jobmon", with "Compute resources", "From Python", "When a run through
   Jobmon stops" and "Running a simulation step through Jobmon":
   :ref:`running_through_jobmon`.
-- "What a Python step writes" and "Steps with several outputs": :ref:`python_steps`.
+- "What a Python step's code is", "What a Python step writes" and "Steps with several
+  outputs": :ref:`python_steps`.
 - "Steps that run a command": :ref:`command_steps`.
 - "Notebook steps": :ref:`notebook_steps`.
 - "Simulation steps": :ref:`simulation_steps`.

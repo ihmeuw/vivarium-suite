@@ -1165,14 +1165,16 @@ def test_dagger_run_reports_a_failing_command_step_and_exits_one(tmp_path: Path)
 def test_a_command_that_writes_no_declared_output_fails_the_step_naming_it(
     tmp_path: Path,
 ) -> None:
-    """A command that exits 0 without writing its output makes run() raise StepFailed naming the step and pytask's NodeNotFoundError."""
+    """A command that exits 0 without writing its output makes run() raise StepFailed naming the step once and pytask's NodeNotFoundError."""
     pipeline, product = _one_step(tmp_path, "true")
 
     error = _step_failed(pipeline)
 
     failure = error.failures["step"]
     assert isinstance(failure, NodeNotFoundError)
-    assert str(error) == f"Step 'step' failed: NodeNotFoundError: {failure}"
+    described = str(failure).removeprefix("Step 'step': ")
+    assert described != str(failure)
+    assert str(error) == f"Step 'step' failed: NodeNotFoundError: {described}"
     assert not product.exists()
 
 

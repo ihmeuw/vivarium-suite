@@ -1,12 +1,21 @@
-"""Register the Jobmon bridge with pytask, and keep a dry run from writing.
+"""Register dagger's file checks and the Jobmon bridge with pytask; keep a dry run from writing.
 
 pytask loads this module in every run through the ``vivarium_dagger_bridge`` entry
-point, so it imports only pytask and the standard library. In a dry run, such as a
-plan, it keeps pytask from saving its file-hash cache, ``.pytask/file_hashes.json``,
-so the dry run writes nothing under the root of a build that has run. Otherwise it
-does nothing unless a build sets ``jobmon=True``. Such a build runs its out-of-date steps
-through :mod:`~vivarium.dagger.bridge.execute` as one Jobmon workflow, unless it is a
-dry run, an explanation, or runs under the debugger or a trace
+point, so it imports only pytask, the standard library and
+:mod:`~vivarium.dagger.backend.nodes`, which imports pytask's private ``_pytask.path``,
+``_pytask.lockfile`` and ``_pytask.state``. Loading it makes pytask save each file under its
+saved name (:func:`~vivarium.dagger.backend.nodes.install_saved_names`). In every build,
+local or through Jobmon, it fails a step that has an input or a product that is missing
+or cannot be read: an input before the step's body runs
+(:func:`pytask_execute_task`), and a product after it
+(:func:`pytask_execute_task_teardown`). The message names each such file by its path and
+says which of the two it is. In a dry run, such as a plan, it keeps pytask from saving
+its file-hash cache, ``.pytask/file_hashes.json``, so the dry run writes nothing under the
+root of a build that has run.
+
+The rest of the module does nothing unless a build sets ``jobmon=True``. Such a build
+runs its out-of-date steps through :mod:`~vivarium.dagger.bridge.execute` as one Jobmon
+workflow, unless it is a dry run, an explanation, or runs under the debugger or a trace
 (:data:`LOCAL_ONLY_MODES`), which stay in the build's process.
 
 :func:`~vivarium.dagger.backend.build.build` passes its extra keyword arguments to
@@ -51,10 +60,9 @@ The process that runs the build waits for the whole workflow. On Slurm it must r
 compute node with ``/opt/slurm/bin`` on ``PATH``, because Jobmon's Slurm plugin calls
 ``scontrol``, ``squeue`` and ``scancel`` from that host. The bridge needs the ``cluster``
 extra: ``pip install "vivarium-dagger[cluster]"``. If this plugin is not registered, as
-after an editable install made before the bridge existed, a build that sets
-``jobmon=True`` raises ``ValueError`` before it writes anything
-(:func:`~vivarium.dagger.backend.build.check_bridge_registered`), so its steps never run
-in the build's own process by mistake.
+after an editable install made before it existed, every build and plan raises
+``ValueError`` before it writes anything
+(:func:`~vivarium.dagger.backend.build.check_bridge_registered`).
 
 Only one bridged build (``jobmon=True``, outside the local-only modes) runs on a root at a
 time. Such a build holds the run lock on ``<root>/run.lock`` (see
@@ -70,7 +78,9 @@ and a build in one of the :data:`LOCAL_ONLY_MODES` take no lock, so they can run
 bridge build on the same root, and their writes to ``pytask.lock`` can then interleave
 with its writes.
 
-The build records the steps' results in pytask's lockfile only after the workflow stops.
+The build records each step in pytask's lockfile journal a few seconds after the step
+finishes, while the workflow is still running, and writes ``pytask.lock`` after the
+workflow stops.
 In a Slurm allocation, the build stops waiting for the workflow ``jobmon_settle_margin``
 seconds before the allocation ends, through Jobmon's timeout, and settles: it records the
 steps whose results are already written, reports every other step as failed or skipped,
@@ -100,19 +110,22 @@ and it fails unless every step was recorded as successful. The bridge does not c
 the workflow, so its jobs that are already on compute nodes can still be running and
 writing outputs, and the next build prints a warning that names the run. The next
 build runs every step that was not recorded as successful and every step after one,
-and skips any other recorded step whose inputs and code identity are unchanged. With
-the default code identity no step counts as unchanged, so every step runs again.
+and skips any other recorded step whose inputs and code identity are unchanged. A python
+step whose code cannot be placed or followed, and every other kind of step, has a code
+identity that is out of date on every build and runs again.
 If the process is killed outright, for example once Slurm's grace period after SIGTERM
-is over, no step is recorded and the next build runs every step again, including the
-steps that had finished. Give that process more time than the whole workflow needs. The
+is over, the steps that it had recorded stay in the journal and the next build skips them
+as it skips any other recorded step. A step that was not yet recorded runs again, among
+them a step that finished in the last few seconds before the process was killed. Give
+that process more time than the whole workflow needs. The
 build gets Slurm's SIGTERM only if it is the job's own process: in a batch script, start
 it with ``exec`` (for example ``exec python build.py``). Without ``exec``, and for a build
 typed into an interactive ``srun --pty`` shell, the build gets no signal at the time limit
 and is killed 30 seconds after it, so it relies on the margin above. A build whose
 interactive session drops, because its connection closes, is killed at once with no
-signal and records nothing. Run a long build in a batch job, or start ``srun`` inside
-``tmux`` or ``screen`` on the login node so that the session survives a dropped
-connection.
+signal, as if it had been killed outright. Run a long build in a batch job, or start
+``srun`` inside ``tmux`` or ``screen`` on the login node so that the session survives a
+dropped connection.
 Each run's state file, ``<root>/.pytask/jobmon/<run>/state.json``, gives the run's
 Jobmon workflow id even then (see :mod:`~vivarium.dagger.bridge.state`), and the build
 leaves the run's final state in its configuration under ``bridge_run``. While the
@@ -121,9 +134,14 @@ are printed on standard error, or above pytask's live table when standard output
 terminal, and Jobmon's GUI shows each step.
 """
 
+from collections.abc import Iterable
 from typing import Any
 
-from pytask import hookimpl
+from pytask import NodeNotFoundError, PTask, Session, hookimpl
+
+from vivarium.dagger.backend.nodes import describe_unusable, install_saved_names
+
+install_saved_names()
 
 LOCAL_ONLY_MODES: tuple[str, ...] = ("dry_run", "explain", "pdb", "trace")
 """The configuration flags under which a build stays in its own process even with
@@ -158,6 +176,52 @@ BRIDGE_KEYS: tuple[str, ...] = tuple(_bridge_defaults())
 """The configuration keys that the bridge reads, as this module's description lists them.
 :func:`~vivarium.dagger.frontend.execution.run` refuses any other keyword that starts
 with ``jobmon``."""
+
+
+def _fail_if_unusable(session: Session, signatures: Iterable[str], head: str) -> None:
+    """Raise NodeNotFoundError with ``head`` and a line per node that is not ok."""
+    __tracebackhide__ = True
+    nodes = (session.dag.nodes[signature] for signature in signatures)
+    message = describe_unusable(head, nodes)
+    if message is not None:
+        raise NodeNotFoundError(message)
+
+
+@hookimpl(tryfirst=True)
+def pytask_execute_task(session: Session, task: PTask) -> None:
+    """Fail a step before its body when an input is missing or cannot be read.
+
+    The hook does nothing in a dry run or an explanation, where pytask's own hook
+    reports the step as one that would run. The ``NodeNotFoundError`` names the step and
+    lists each such input as
+    :func:`~vivarium.dagger.backend.nodes.describe_unusable` describes it.
+    """
+    __tracebackhide__ = True
+    if session.config["dry_run"] or session.config["explain"]:
+        return
+    _fail_if_unusable(
+        session,
+        session.dag.predecessors(task.signature),
+        f"Step {task.name!r}: these inputs are missing or cannot be read, so the step "
+        "did not run:",
+    )
+
+
+@hookimpl
+def pytask_execute_task_teardown(session: Session, task: PTask) -> None:
+    """Fail a step after its body when a product is missing or cannot be read.
+
+    A build through Jobmon calls this hook when it records a step. The
+    ``NodeNotFoundError`` names the step and lists each such product as
+    :func:`~vivarium.dagger.backend.nodes.describe_unusable` describes it.
+    """
+    __tracebackhide__ = True
+    _fail_if_unusable(
+        session,
+        session.dag.successors(task.signature),
+        f"Step {task.name!r}: the step did not write these outputs, or they cannot be "
+        "read:",
+    )
 
 
 @hookimpl

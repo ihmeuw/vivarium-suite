@@ -3,8 +3,8 @@
 The node runs ``python -m vivarium.dagger.bridge.runner <payload.json> <result.json>``
 (:func:`runner_command` builds this line), which exits 0 when the step succeeds and 1 when
 it fails. A python recipe is rebuilt into the same
-:class:`~vivarium.dagger.frontend.python_step.PythonStepRun` that a local build calls,
-and a command recipe runs through the same backend helper as a local build, so a node runs
+:class:`~vivarium.dagger.runtime.python_run.PythonStepRun` that a local build calls,
+and a command recipe runs through the same helper as a local build, so a node runs
 exactly the code a local build runs.
 
 Everything written to file descriptors 1 and 2 while the step runs, including the output
@@ -30,13 +30,8 @@ from pathlib import Path
 from types import FrameType, TracebackType
 from typing import Any, TextIO, TypedDict, cast
 
-from vivarium.dagger.backend.build import run_command_with_bin_path
-from vivarium.dagger.bridge.payload import Payload, PythonPayload, decode
-from vivarium.dagger.frontend.python_step import (
-    PythonStepRun,
-    _lookup_qualname,
-    _split_reference,
-)
+from vivarium.dagger.runtime.command import run_command_with_bin_path
+from vivarium.dagger.runtime.recipe import Payload, PythonPayload, decode
 
 RESULT_SUFFIX = ".result.json"
 """Suffix of a result file's name, which tells it apart from the payload, capture and
@@ -169,8 +164,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ``PythonStepRun(function, suffix)(**decode(kwargs))``, where ``function`` is the
     object that the reference ``target`` names and ``suffix`` is a suffix or a mapping of
     output names to suffixes, or a command recipe through
-    :func:`~vivarium.dagger.backend.build.run_command_with_bin_path`. The runner finds
-    ``function`` as :func:`~vivarium.dagger.frontend.python_step.resolve_reference`
+    :func:`~vivarium.dagger.runtime.command.run_command_with_bin_path`. The runner finds
+    ``function`` as :func:`~vivarium.dagger.runtime.python_run.resolve_reference`
     does, in two steps: it imports the reference's module, then looks up the name in it. Any
     exception is a failure, including :class:`SystemExit` or :class:`KeyboardInterrupt`
     from the step, an unreadable payload, and an unknown ``kind``. On a failure the runner
@@ -306,6 +301,9 @@ def _run_step(payload: Payload) -> None:
     os.chdir(payload["cwd"])
     try:
         if payload["kind"] == "python":
+            # Imported here so that a command recipe does not import pandas.
+            from vivarium.dagger.runtime.python_run import PythonStepRun
+
             with _prepended_to_sys_path(payload["sys_path"]):
                 step = PythonStepRun(_resolve_target(payload), payload["suffix"])
                 step(**decode(payload["kwargs"]))
@@ -317,6 +315,9 @@ def _run_step(payload: Payload) -> None:
 
 def _resolve_target(payload: PythonPayload) -> Callable[..., Any]:
     """Import the payload's target, adding a note that names the step if the import fails."""
+    # Imported here so that a command recipe does not import pandas.
+    from vivarium.dagger.runtime.python_run import _lookup_qualname, _split_reference
+
     module_name, qualname = _split_reference(payload["target"])
     try:
         module = importlib.import_module(module_name)
