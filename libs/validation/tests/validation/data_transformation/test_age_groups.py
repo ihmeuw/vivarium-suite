@@ -10,8 +10,10 @@ from vivarium.validation.data_transformation.age_groups import (
     AgeRange,
     AgeSchema,
     AgeTuple,
+    _age_group_lookup,
     _format_dataframe,
     _get_transform_matrix,
+    _relabel_age_index,
     format_dataframe_from_age_bin_df,
     rebin_count_dataframe,
 )
@@ -755,3 +757,97 @@ def test_format_dataframe_nan_age_bounds_raise_value_error() -> None:
 
     with pytest.raises(ValueError):
         _format_dataframe(target_schema, df)
+
+
+def test_age_group_lookup_uses_target_group_when_equal() -> None:
+    """Test that each key maps to the equal target group, or to its own group when none is."""
+    target_schema = _neonatal_age_bins_at_gbd_precision()
+    seven_days, twenty_eight_days = 7 / DAYS_PER_YEAR, 28 / DAYS_PER_YEAR
+    df = pd.DataFrame(
+        {"value": [1.0, 2.0, 3.0]},
+        index=pd.MultiIndex.from_tuples(
+            [
+                ("male", 0.0, seven_days),
+                ("female", 0.0, seven_days),
+                ("male", twenty_eight_days, 0.5),
+            ],
+            names=["sex", INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END],
+        ),
+    )
+
+    keys, lookup = _age_group_lookup(df, target_schema)
+
+    assert keys == [(0.0, seven_days), (0.0, seven_days), (twenty_eight_days, 0.5)]
+    assert len(lookup) == 2
+    assert lookup[(0.0, seven_days)] is target_schema[0]
+    unmatched = lookup[(twenty_eight_days, 0.5)]
+    assert (unmatched.start, unmatched.end) == (twenty_eight_days, 0.5)
+
+
+def test_age_group_lookup_parses_age_group_names() -> None:
+    """Test that age_group names are parsed into groups and replaced by equal target groups."""
+    target_schema = _neonatal_age_bins_at_gbd_precision()
+    df = pd.DataFrame(
+        {"value": [1.0, 2.0]},
+        index=pd.Index(
+            ["early_neonatal", "late_neonatal"], name=INPUT_DATA_INDEX_NAMES.AGE_GROUP
+        ),
+    )
+
+    keys, lookup = _age_group_lookup(df, target_schema)
+
+    assert keys == [("early_neonatal",), ("late_neonatal",)]
+    assert lookup[("early_neonatal",)] is target_schema[0]
+    assert lookup[("late_neonatal",)] is target_schema[1]
+
+
+def test_age_group_lookup_finds_keys_with_nan() -> None:
+    """Test that every returned key, including one holding NaN, indexes the lookup."""
+    target_schema = AgeSchema.from_tuples([("a", 0, 1), ("b", 1, 2)])
+    df = pd.DataFrame(
+        {"value": [1.0, 2.0]},
+        index=pd.MultiIndex.from_tuples(
+            [(0.0, 1.0), (np.nan, np.nan)],
+            names=[INPUT_DATA_INDEX_NAMES.AGE_START, INPUT_DATA_INDEX_NAMES.AGE_END],
+        ),
+    )
+
+    keys, lookup = _age_group_lookup(df, target_schema)
+
+    assert [key in lookup for key in keys] == [True, True]
+
+
+@pytest.mark.parametrize(
+    "index_names, expected_names",
+    [
+        (
+            ["measure", "age_start", "age_end", "sex"],
+            ["measure", "sex", "age_group"],
+        ),
+        (
+            ["measure", "age_group", "age_start", "age_end", "sex"],
+            ["measure", "age_group", "sex"],
+        ),
+        (["age_start", "age_end"], ["age_group"]),
+    ],
+    ids=["appended", "position_kept", "single_level"],
+)
+def test_relabel_age_index(index_names: list[str], expected_names: list[str]) -> None:
+    """Test that the age levels become one age_group level and the input is unchanged."""
+    group = AgeGroup("a", 0, 1)
+    values = {"measure": "m", "age_group": "x", "age_start": 0.0, "age_end": 1.0, "sex": "s"}
+    df = pd.DataFrame(
+        {"value": [1.0]},
+        index=pd.MultiIndex.from_tuples(
+            [tuple(values[name] for name in index_names)], names=index_names
+        ),
+    )
+    original = df.copy()
+
+    relabeled = _relabel_age_index(df, [("key",)], {("key",): group})
+
+    assert list(relabeled.index.names) == expected_names
+    assert list(relabeled.index.get_level_values("age_group")) == ["a"]
+    assert list(relabeled["value"]) == [1.0]
+    assert isinstance(relabeled.index, pd.MultiIndex) == (len(expected_names) > 1)
+    pd.testing.assert_frame_equal(df, original)

@@ -20,7 +20,7 @@ from vivarium.validation.data_transformation.data_schema import SingleNumericCol
 # while still catching legitimate data problems
 AGE_TOLERANCE = 1e-8
 
-# The index levels that can identify an age group, from most to least specific.
+# The sets of index levels that can identify an age group.
 _AGE_GROUP_AND_RANGE_LEVELS = [
     INPUT_DATA_INDEX_NAMES.AGE_GROUP,
     INPUT_DATA_INDEX_NAMES.AGE_START,
@@ -593,7 +593,7 @@ def _age_group_lookup(
         make_group = lambda key: AgeGroup.from_string(str(key[0]))
     # The relabel must index the lookup with these same key objects, because a key that
     # holds NaN equals only itself.
-    keys = _age_keys(df, levels)
+    keys: list[AgeKey] = list(zip(*(df.index.get_level_values(level) for level in levels)))
     lookup = {}
     for key in set(keys):
         group = make_group(key)
@@ -616,11 +616,6 @@ def _age_index_levels(df: pd.DataFrame) -> list[str]:
     raise ValueError(
         "DataFrame must have either 'age_group' or 'age_start' and 'age_end' index levels."
     )
-
-
-def _age_keys(df: pd.DataFrame, levels: list[str]) -> list[AgeKey]:
-    """Return one tuple of age index values per row of a DataFrame."""
-    return list(zip(*(df.index.get_level_values(level) for level in levels)))
 
 
 def _relabel_age_index(
