@@ -504,6 +504,78 @@ def test_gather_results_partial_stratifications_in_results(
         assert (unladen_results[VALUE_COLUMN] == 0).all()
 
 
+@pytest.mark.parametrize("stratifications", [["house", "familiar"], ["familiar"]])
+def test_gather_results_aggregates_only_nonempty_groups(
+    stratifications: list[str], event: Event, mocker: MockerFixture
+) -> None:
+    """Test that the aggregator runs only on groups with simulants, and that the
+    results still include every combination of categories."""
+    ctx = ResultsContext()
+    mocker.patch.object(ctx, "get_tracked_query", return_value="", create=True)
+
+    population = BASE_POPULATION.copy()
+    population = population[population["familiar"] != "unladen_swallow"].reset_index()
+    categories = {"house": HOUSE_CATEGORIES, "familiar": FAMILIARS}
+    for stratification in stratifications:
+        ctx.add_stratification(
+            name=stratification,
+            requires_attributes=[stratification],
+            categories=categories[stratification],
+            excluded_categories=None,
+            mapper=None,
+            is_vectorized=True,
+        )
+        population[get_mapped_col_name(stratification)] = population[stratification].astype(
+            pd.CategoricalDtype(categories=categories[stratification], ordered=True)
+        )
+
+    group_sizes: list[int] = []
+
+    def counting_len(df: pd.DataFrame) -> int:
+        group_sizes.append(len(df))
+        return len(df)
+
+    observation = ctx.register_observation(
+        observation_type=AddingObservation,
+        name="wizard_count",
+        population_filter=_PopulationFilter(),
+        requires_attributes=[],
+        aggregator_sources=[],
+        aggregator=counting_len,
+        stratifications=tuple(stratifications),
+        when=lifecycle_states.COLLECT_METRICS,
+        results_formatter=lambda: None,
+    )
+
+    all_results = [
+        results
+        for results, _measure, _updater in ctx.gather_results(
+            population, event.name, [observation]
+        )
+    ]
+
+    # No simulant has the "unladen_swallow" familiar.
+    nonempty_categories = {
+        "house": HOUSE_CATEGORIES,
+        "familiar": [f for f in FAMILIARS if f != "unladen_swallow"],
+    }
+    n_nonempty_groups = math.prod(len(nonempty_categories[s]) for s in stratifications)
+    assert len(group_sizes) == n_nonempty_groups
+    assert all(size > 0 for size in group_sizes)
+
+    assert len(all_results) == 1
+    results = all_results[0]
+    expected_index = (
+        list(itertools.product(*(categories[s] for s in stratifications)))
+        if len(stratifications) > 1
+        else categories[stratifications[0]]
+    )
+    assert results.index.tolist() == expected_index
+    assert results[VALUE_COLUMN].sum() == len(population)
+    unladen = results.reset_index().query('familiar=="unladen_swallow"')
+    assert (unladen[VALUE_COLUMN] == 0).all()
+
+
 def test_gather_results_with_empty_pop_filter(event: Event, mocker: MockerFixture) -> None:
     """Test case where pop_filter filters to an empty population. gather_results
     should return None.
