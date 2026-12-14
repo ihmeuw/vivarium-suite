@@ -548,8 +548,8 @@ def _format_dataframe(target_schema: AgeSchema, df: pd.DataFrame) -> pd.DataFram
         ValueError
             If the source age schema cannot be coerced to the target schema.
     """
-    # Rows are relabeled through a lookup keyed on their own index values instead of being
-    # merged on float bounds, because sources store the same bound at different precisions.
+    # Give each row its target group's name, matched within AGE_TOLERANCE, so later steps match
+    # on names instead of on age bounds, which sources store at different precisions.
     keys, lookup = _age_group_lookup(df, target_schema)
     df = _relabel_age_index(df, keys, lookup)
     # AgeGroup defines __eq__ without __hash__, so deduplicate by name.
