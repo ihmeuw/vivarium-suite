@@ -68,16 +68,37 @@ def resolve_run_root(
     return result_directory
 
 
-def build_perf_log_filename(
-    task_id: str, array_job_id: str = "", array_task_id: str = ""
-) -> str:
-    """Return the worker perf-log filename ``perf.[<array_job_id>_<array_task_id>.]<task_id>.log``.
+def build_perf_log_path(
+    worker_logging_root: Path,
+    task_id: str,
+    array_job_id: str,
+    array_task_id: str,
+) -> Path:
+    """Return the path a worker writes its perf log to.
 
-    The SLURM array id is inserted after ``perf.`` when both ids are set; otherwise this
-    is the legacy ``perf.<task_id>.log``.
+    The log goes in the ``<array_job_id>`` subdirectory of
+    ``worker_logging_root`` and is named
+    ``perf.<array_job_id>_<array_task_id>.<task_id>.log``. Jobmon writes the
+    task's ``.o`` and ``.e`` logs to the same subdirectory, with the same
+    ``<array_job_id>_<array_task_id>`` id in their names.
+
+    Parameters
+    ----------
+    worker_logging_root
+        The root directory for worker logs.
+    task_id
+        The hash that identifies the simulation job.
+    array_job_id
+        The ``SLURM_ARRAY_JOB_ID`` of the worker.
+    array_task_id
+        The ``SLURM_ARRAY_TASK_ID`` of the worker.
+
+    Returns
+    -------
+        The path of the worker's perf log.
     """
-    prefix = f"{array_job_id}_{array_task_id}." if array_job_id and array_task_id else ""
-    return f"perf.{prefix}{task_id}.log"
+    filename = f"perf.{array_job_id}_{array_task_id}.{task_id}.log"
+    return worker_logging_root / array_job_id / filename
 
 
 class InputPaths(NamedTuple):
