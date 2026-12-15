@@ -182,9 +182,7 @@ def run(
         max_attempts=options["max_attempts"],
         backup_freq=options["backup_freq"],
         extra_args={
-            "sim_verbosity": cli_options.resolve_sim_verbosity(
-                options["sim_verbosity"], options["sim_verbosity_deprecated"]
-            ),
+            "sim_verbosity": int(options["sim_verbosity"]),
         },
         slack_channel=options["slack_channel"],
         slack_tag=options["slack_tag"],
@@ -260,9 +258,7 @@ def restart(
         max_attempts=options["max_attempts"],
         backup_freq=options["backup_freq"],
         extra_args={
-            "sim_verbosity": cli_options.resolve_sim_verbosity(
-                options["sim_verbosity"], options["sim_verbosity_deprecated"]
-            ),
+            "sim_verbosity": int(options["sim_verbosity"]),
         },
         slack_channel=options["slack_channel"],
         slack_tag=options["slack_tag"],
@@ -355,9 +351,7 @@ def expand(
         extra_args={
             "num_draws": options["add_draws"],
             "num_seeds": options["add_seeds"],
-            "sim_verbosity": cli_options.resolve_sim_verbosity(
-                options["sim_verbosity"], options["sim_verbosity_deprecated"]
-            ),
+            "sim_verbosity": int(options["sim_verbosity"]),
         },
         slack_channel=options["slack_channel"],
         slack_tag=options["slack_tag"],

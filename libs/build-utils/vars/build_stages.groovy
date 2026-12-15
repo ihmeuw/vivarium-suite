@@ -5,12 +5,11 @@ def call() {
         loadSharedFiles: this.&loadSharedFiles,
         buildEnvironment: this.&buildEnvironment,
         installPackage: this.&installPackage,
+        syncEnvironment: this.&syncEnvironment,
         checkFormatting: this.&checkFormatting,
         runTests: this.&runTests,
         buildDocs: this.&buildDocs,
         testDocs: this.&testDocs,
-        deployPackage: this.&deployPackage,
-        deployDocs: this.&deployDocs,
         cleanup: this.&cleanup,
         cleanupDebug: this.&cleanupDebug
     ]
@@ -24,7 +23,6 @@ def runDebugInfo(Map skipEval = [:]) {
         
         // Display parameters used.
         echo """Parameters:
-        FORCE_DEPLOY: ${params.FORCE_DEPLOY}
         RUN_SLOW: ${params.RUN_SLOW}
         RUN_WEEKLY: ${params.RUN_WEEKLY}
         SLACK_TO: ${params.SLACK_TO}
@@ -47,7 +45,6 @@ def runDebugInfo(Map skipEval = [:]) {
         WORKSPACE:      '${WORKSPACE}'
         XDG_CACHE_HOME: '${XDG_CACHE_HOME}'
         IS_CRON:        '${IS_CRON}'
-        IS_NEW_COMMIT:  '${IS_NEW_COMMIT}'
         CRON_SCHEDULE:  '${env.CRON_SCHEDULE}'
         GIT_COMMIT:     '${env.GIT_COMMIT}'
         GIT_PREVIOUS_COMMIT: '${env.GIT_PREVIOUS_COMMIT}'
@@ -95,6 +92,10 @@ def buildEnvironment() {
             // here just to be safe.
             sh "rm -rf ${CONDA_ENV_PATH}"
             sh "${env.ACTIVATE_BASE} && make create-env PYTHON_VERSION=${PYTHON_VERSION}"
+            // Use the uv installed by hand (see require_uv.groovy), and link it into the
+            // env's bin. ACTIVATE then puts uv on PATH for make install and later stages.
+            String uv = require_uv()
+            sh "ln -sf '${uv}' '${CONDA_ENV_PATH}/bin/uv'"
             // open permissions for test users to create file in workspace
             sh "chmod 777 ${WORKSPACE}"
         }
@@ -118,6 +119,51 @@ def installPackage(String env_reqs = "", boolean useCache = false) {
     stage("Install Package - Python ${PYTHON_VERSION}") {
         withWorkingDirectory {
             sh "${ACTIVATE} && make install ${env_reqs} ${uvFlags} && uv pip install . ${extraIndex} ${noCache}"
+        }
+    }
+}
+
+// Build the environment from the repo's uv.lock, in place of buildEnvironment and
+// installPackage. The venv goes at CONDA_ENV_PATH, so ACTIVATE and cleanup find it there.
+def syncEnvironment(String env_reqs = "", boolean useCache = false, String gitCredentialsId = "") {
+    // Unlike installPackage, an empty env_reqs means no extras. A dev dependency
+    // group is still installed, because uv sync includes it by default.
+    String extras = env_reqs.split(',').collect { it.trim() }.findAll { it }.collect { "--extra ${it}" }.join(' ')
+    String noCache = useCache ? "" : "--no-cache"
+    stage("Sync Environment - Python ${PYTHON_VERSION}") {
+        withWorkingDirectory {
+            if (!fileExists('uv.lock')) {
+                error("uv_lock is set, but there is no uv.lock in ${pwd()}.")
+            }
+            sh "rm -rf ${CONDA_ENV_PATH}"
+            // uv is installed by hand (see require_uv.groovy and the README).
+            String uv = require_uv()
+            withEnv([
+                "UV_PROJECT_ENVIRONMENT=${CONDA_ENV_PATH}",
+                // The cache and the venv can be on different filesystems.
+                "UV_LINK_MODE=copy",
+                "UV_PYTHON_PREFERENCE=only-managed",
+                // Without this, installing a Python also writes a python3.X link into
+                // the service account's ~/.local/bin.
+                "UV_PYTHON_INSTALL_BIN=0",
+            ]) {
+                sh "${uv} python install ${PYTHON_VERSION}"
+                // --locked fails the build if uv.lock does not match pyproject.toml.
+                // --no-editable keeps a regular install, so Slurm workers do not read
+                // the build node's workspace.
+                String sync = "${uv} sync --locked --no-editable --python ${PYTHON_VERSION} ${extras} ${noCache}"
+                if (gitCredentialsId) {
+                    // uv clones git sources with the git CLI, which reads the
+                    // credential through the GIT_ASKPASS that this binding sets.
+                    withCredentials([gitUsernamePassword(credentialsId: gitCredentialsId)]) {
+                        sh sync
+                    }
+                } else {
+                    sh sync
+                }
+            }
+            // open permissions for test users to create file in workspace
+            sh "chmod 777 ${WORKSPACE}"
         }
     }
 }
@@ -186,56 +232,6 @@ def testDocs() {
     }
 }
 
-def deployPackage(Map options = [:]) {
-    // Resolve the credential used to checkout the repo. This is typically the
-    // "Github App Enterprise" credential configured in the Multibranch Pipeline
-    // branch source. Same credentials are needed to push tags.
-    def gitCredentialsId = options.gitCredentialsId ?: scm?.userRemoteConfigs?.getAt(0)?.credentialsId
-    if (!gitCredentialsId) {
-        error("deployPackage: No git credential available for pushing tags. " +
-              "Either configure a credential on the Multibranch Pipeline branch source, " +
-              "or pass github_credentials_id in the reusable_pipeline() config.")
-    }
-
-    stage("Tagging Version and Pushing") {
-        withWorkingDirectory {
-            withCredentials([gitUsernamePassword(credentialsId: gitCredentialsId)]) {
-                sh "${ACTIVATE} && make validate-tag"
-                sh "${ACTIVATE} && make check-release-tag"
-                sh "${ACTIVATE} && make tag-version"
-            }
-        }
-    }
-
-    stage("Build Package - Python ${PYTHON_VERSION}") {
-        withWorkingDirectory {
-            sh "${ACTIVATE} && make build-package"
-        }
-    }
-
-    stage("Deploy Package to Artifactory") {
-        withWorkingDirectory {
-            withCredentials([usernamePassword(
-                credentialsId: 'artifactory_simsci',
-                usernameVariable: 'PYPI_ARTIFACTORY_CREDENTIALS_USR',
-                passwordVariable: 'PYPI_ARTIFACTORY_CREDENTIALS_PSW'
-            )]) {
-                sh "${ACTIVATE} && make deploy-package-artifactory"
-            }
-        }
-    }
-}
-
-def deployDocs() {
-    stage("Deploy Docs") {
-        withWorkingDirectory {
-            withEnv(["DOCS_ROOT_PATH=/mnt/team/simulation_science/pub/docs"]) {
-                sh "${ACTIVATE} && make deploy-docs"
-            }
-        }
-    }
-}
-
 def cleanup() {
     // `make clean` is path-relative, so it runs inside the package subdir.
     withWorkingDirectory { sh "make clean" }
@@ -243,7 +239,11 @@ def cleanup() {
     // Remove the conda environment immediately to conserve local disk space.
     // Envs are built on local node storage, not shared NFS, so they must be
     // cleaned up by the build that created them.
-    sh "${env.ACTIVATE_BASE} && conda env remove -p ${CONDA_ENV_PATH} --yes || rm -rf ${CONDA_ENV_PATH}"
+    if (env.USE_UV_LOCK == 'true') {
+        sh "rm -rf ${CONDA_ENV_PATH}"
+    } else {
+        sh "${env.ACTIVATE_BASE} && conda env remove -p ${CONDA_ENV_PATH} --yes || rm -rf ${CONDA_ENV_PATH}"
+    }
     // cleanWs must run outside withWorkingDirectory: deleting the workspace while dir() is
     // still inside it causes a FileNotFoundException when dir() tries to restore its context.
     // deleteDirs: true ensures both WORKSPACE and WORKSPACE@tmp are cleaned.

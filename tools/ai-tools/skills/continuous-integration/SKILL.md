@@ -1,6 +1,6 @@
 ---
 name: continuous-integration
-description: Use when the user asks about vivarium-suite CI — build status, Jenkins console logs, job structure, GitHub Actions runs, etc. Covers the GH Actions / Jenkins setup, the per-package Multibranch Pipeline layout, URL-to-jobFullName translation for the Jenkins MCP, and parallel matrix log interleaving.
+description: Use when the user asks about vivarium-suite or vivarium-internal CI — build status, Jenkins console logs, job structure, GitHub Actions runs, etc. Covers the GH Actions / Jenkins setup, the per-package Multibranch Pipeline layout, URL-to-jobFullName translation for the Jenkins MCP, and parallel matrix log interleaving.
 ---
 
 # Continuous integration
@@ -19,6 +19,16 @@ The `monorepo(...)` call described above produces this folder/job hierarchy on J
 - Folder: `Public/vivarium-suite/libs/`
 - Multibranch project per package: `Public/vivarium-suite/libs/<pkg>` (e.g. `.../profiling`, `.../compat`)
 - Branch sub-job: `Public/vivarium-suite/libs/<pkg>/<branch>` — this is the `jobFullName` to pass to MCP tools (default branch is usually `main`)
+
+## Vivarium-internal Jenkins job layout
+
+`ihme-internal/vivarium-internal` holds the IHME-internal libs (`gbd-access`, `gbd-mapping-generator`, `inputs`). Its top-level `Jenkinsfile` uses the same `monorepo(...)` call, under a different root:
+
+- Root job: `github_internal_repos/vivarium-internal/<branch>`, plus `PR-<n>-head` and `PR-<n>-merge`. The `github_internal_repos` organization folder scans the `ihme-internal` org. This job runs the top-level `Jenkinsfile`, which creates the per-package jobs below.
+- Folder: `Internal/vivarium-internal/libs/`
+- Multibranch project per package: `Internal/vivarium-internal/libs/<pkg>`
+- Branch sub-job: `Internal/vivarium-internal/libs/<pkg>/<branch>`
+- Docs deploy job: `Internal/vivarium-internal/deploy-docs`
 
 ## Translating a Jenkins URL to a `jobFullName`
 

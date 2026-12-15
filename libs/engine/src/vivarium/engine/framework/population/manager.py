@@ -104,7 +104,8 @@ class PopulationManager(Manager):
         self._private_columns: pd.DataFrame | None = None
         self._staged_simulants: pd.DataFrame | None = None
         self._private_column_metadata: defaultdict[str, list[str]] = defaultdict(list)
-        self._registered_initializers: list[Callable[[SimulantData], None]] = []
+        self._registered_initializers: dict[Callable[[SimulantData], None], list[str]] = {}
+        self._running_initializer: Callable[[SimulantData], None] | None = None
         self._last_id = -1
         self.tracked_queries: list[str] = []
         self.pipeline_evaluation_depth: int = 0
@@ -429,11 +430,13 @@ class PopulationManager(Manager):
 
         self._staged_simulants = pd.DataFrame(index=new_index)
         for initializer in self.resources.get_population_initializers():
+            self._running_initializer = initializer
             initializer(
                 SimulantData(
                     new_index, population_configuration, self.clock(), self.step_size()
                 )
             )
+        self._running_initializer = None
         staged = self.staged_simulants
         committed = self.private_columns
 
@@ -537,11 +540,8 @@ class PopulationManager(Manager):
                 source_is_private_column=True,
             )
 
-        # Register private column metadata
         self._private_column_metadata[component.name].extend(columns)
-
-        # Track the initializer to prevent duplicate registration
-        self._registered_initializers.append(initializer)
+        self._registered_initializers[initializer] = list(columns)
 
         # Register the initializer as a resource
         self.resources.add_private_columns(
@@ -935,7 +935,7 @@ class PopulationManager(Manager):
         if not frame.dtypes[update.columns].equals(existing_dtypes):
             raise corrupting_error()
 
-    def initialize(self, data: pd.DataFrame) -> None:
+    def initialize(self, data: pd.DataFrame, component_name: str) -> None:
         """Add the given columns to the simulants being initialized.
 
         Assigning whole columns is what lets a column arrive at the dtype its
@@ -945,5 +945,36 @@ class PopulationManager(Manager):
         ----------
         data
             The initial values, indexed by the simulants being added.
+        component_name
+            The name of the component whose initializer is writing the data.
+
+        Raises
+        ------
+        PopulationError
+            - If no initializer is running.
+            - If the running initializer was not registered with
+              :meth:`register_initializer`.
+            - If the data contains columns that the running initializer did not
+              register.
         """
+        initializer = self._running_initializer
+        if initializer is None:
+            raise PopulationError("Columns can only be initialized by an initializer.")
+        if initializer not in self._registered_initializers:
+            raise PopulationError(
+                f"Component '{component_name}' initializer '{initializer.__name__}' "
+                "attempted to initialize columns but was not registered with "
+                "builder.population.register_initializer."
+            )
+        unregistered = [
+            column
+            for column in data.columns
+            if column not in self._registered_initializers[initializer]
+        ]
+        if unregistered:
+            raise PopulationError(
+                f"Component '{component_name}' initializer '{initializer.__name__}' "
+                "attempted to initialize the following columns that it did not "
+                f"register: {unregistered}."
+            )
         self.staged_simulants[data.columns] = data

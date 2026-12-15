@@ -1,3 +1,17 @@
+**0.34.1 - 12/09/26**
+
+- ``framework-clis``: point ``update_gbd_round`` at its new entry point,
+  ``vivarium.inputs.round_updates.cli``
+- ``continuous-integration``: add the ``vivarium-internal`` Jenkins job layout
+
+**0.34.0 - 12/02/26**
+
+- ``environments``: add a first section for repos with a committed ``uv.lock``, which use
+  the checkout's ``.venv`` through ``make build-env`` or ``uv sync --locked``
+- ``make-commands``, ``framework-clis`` and ``model-development``: describe how uv repos
+  build and activate their environment
+- ``environments``: drop ``make build-shared-env``, since shared environments are retired
+
 **0.32.3 - 11/30/26**
 
 - ``team-conventions``: post a PR's test summaries when the PR is opened, refresh

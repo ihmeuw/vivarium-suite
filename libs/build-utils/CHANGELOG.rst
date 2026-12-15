@@ -1,3 +1,36 @@
+**4.18.0 - 12/11/26**
+
+- **Breaking change.** Remove the Jenkins deploy path, which no repo uses since the
+  internal libs moved to ``vivarium-internal``. ``reusable_pipeline`` loses the
+  ``deployable`` and ``github_credentials_id`` options and the ``FORCE_DEPLOY``
+  parameter. ``base.mk`` loses the ``deploy-docs``, ``check-release-tag``, and
+  ``manual-deploy-artifactory`` targets
+
+**4.17.0 - 12/09/26**
+
+- Use one uv, installed by hand in a shared directory, instead of downloading a pinned
+  uv in every build.
+  Replace the ``install_uv`` step with ``require_uv``, which fails the build with the
+  install command if uv is missing
+
+**4.16.0 - 12/02/26**
+
+- Build standalone repos that commit a ``uv.lock`` from that lock. ``reusable_pipeline``
+  gets ``uv_lock`` and ``uv_git_credentials_id`` options, and ``get_vbu_version`` loads
+  the build-utils version the lock pins
+- In those repos, make ``make install`` refuse outside Jenkins and point to
+  ``make build-env``, and make ``make help`` list the uv build steps
+- Install uv without pip. Jenkins uses a new ``install_uv`` step, and ``make install``
+  needs ``uv`` on ``PATH``
+- Build and publish packages with ``uv build`` and ``uv publish`` instead of ``build``
+  and ``twine``
+
+**4.14.5 - 12/02/26**
+
+- Retire the nightly shared environment job. ``vivarium_gates_mncnh``,
+  ``vivarium_gates_lsff_2026`` and ``vivarium_gates_nutrition_optimization`` now build
+  their own environments from ``uv.lock``, and no model repo gets a shared environment
+
 **4.14.4 - 11/30/26**
 
 - Find a monorepo's ``libs/`` directory from the git repository root instead of

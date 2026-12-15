@@ -6,7 +6,7 @@ from typing import Literal
 import pandas as pd
 import pytest
 from pytest_mock import MockFixture
-from vivarium_inputs import interface
+from vivarium.inputs import interface
 
 from vivarium.validation.bundle import RatioMeasureDataBundle
 from vivarium.validation.constants import DRAW_INDEX, INPUT_DATA_INDEX_NAMES, DataSource

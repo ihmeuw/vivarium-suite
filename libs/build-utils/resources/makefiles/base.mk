@@ -11,6 +11,10 @@ LOCATIONS=src tests
 # the directory is what's meant and DIST_NAME_FROM_PROJECT where the package is.
 PACKAGE_DIR := $(notdir $(CURDIR))
 
+# "yes" in a standalone repo that builds its environment from a committed uv.lock.
+# Monorepo libs never do, even if a stray uv.lock is in libs/<pkg>.
+USES_UV_LOCK := $(if $(wildcard uv.lock),$(if $(findstring /libs/$(PACKAGE_DIR),$(CURDIR)),,yes),)
+
 # The PyPI distribution name, read from pyproject.toml's `[project].name`
 # (e.g. "vivarium-cluster-tools" for libs/cluster-tools/). Parsed with sed/grep
 # rather than tomllib so this works on Python <3.11 too.
@@ -25,13 +29,11 @@ endif
 endif
 endif
 
-# Directory published under DOCS_ROOT_PATH by `deploy-docs`, 
-# the distribution name rather than the checkout directory.
+# Name of the published docs folder: the distribution name rather than the checkout directory.
 # A package with no `[project].name` must fail rather than fall back to a directory name.
 DOCS_NAME ?= $(DIST_NAME_FROM_PROJECT)
 
-# Sphinx program and docs folders used by `build-docs` and `test-docs`; `deploy-docs`
-# also uses DOCS_BUILD_DIR.
+# Sphinx program and docs folders used by `build-docs` and `test-docs`.
 # The defaults match the monorepo libraries; a repo with another docs layout overrides
 # them in its own Makefile.
 SPHINXBUILD ?= sphinx-build
@@ -85,7 +87,7 @@ help: # Curated help message
 	echo "Diagnostic targets"; \
 	echo "=================="; \
 	echo; \
-	echo "list       Print available Make targets"; \
+	echo "list       Print available Make targets, including this repo's own"; \
 	echo "debug      Print debug information"; \
 	echo; \
 	echo "=============="; \
@@ -97,7 +99,6 @@ help: # Curated help message
 	echo "                              (isort, black, mypy, tests, docs);"; \
 	echo "                              runs every step and summarizes failures"; \
 	echo "format                        Format code (isort and black)"; \
-	echo "manual-deploy-artifactory     Deploy package; only use if Jenkins deploy fails"; \
 	echo "model <command> [args]        Run model lineage tool (e.g., make model tree,"; \
 	echo "                              make model info v24.0)"; \
 	echo; \
@@ -106,20 +107,26 @@ help: # Curated help message
 	echo "====================="; \
 	echo; \
 	echo "Run the following targets (in order) to mimic a Jenkins build:"; \
+	if [ "$(USES_UV_LOCK)" = "yes" ]; then \
+	echo "  1. build-env                        Build .venv from uv.lock"; \
+	echo "  2. lint                             Check for formatting errors"; \
+	echo "  3. mypy                             (optional) Check for type hinting errors"; \
+	echo "  4. test-<test-type>                 Run specific tests (unit, integration,"; \
+	echo "                                      e2e, all); include RUNSLOW=true if desired"; \
+	echo "  5. build-docs                       Build documentation"; \
+	echo "  6. test-docs                        Test documentation examples"; \
+	echo "  7. clean                            Clean build artifacts and temporary files"; \
+	else \
 	echo "  1. create-env                       Create a new conda environment"; \
 	echo "  2. install                          Install package and dependencies"; \
 	echo "  3. lint                             Check for formatting errors"; \
 	echo "  4. mypy                             (optional) Check for type hinting errors"; \
-	echo "  5. test-<test-type>                 Run specific tests unit, integration,"; \
+	echo "  5. test-<test-type>                 Run specific tests (unit, integration,"; \
 	echo "                                      e2e, all); include RUNSLOW=true if desired"; \
 	echo "  6. build-docs                       Build documentation"; \
 	echo "  7. test-docs                        Test documentation examples"; \
-	echo "  8. Deploy the package (Artifactory only)"; \
-	echo "     a. tag-version                   Tag current version and push to git"; \
-	echo "     b. build-package                 Build pip wheel package"; \
-	echo "     c. deploy-package-artifactory    Deploy the package to Artifactory"; \
-	echo "  9. deploy-docs                      Deploy documentation to shared server"; \
-	echo " 10. clean                            Clean build artifacts and temporary files"; \
+	echo "  8. clean                            Clean build artifacts and temporary files"; \
+	fi; \
 	echo) | less
 
 ######################
@@ -151,7 +158,6 @@ debug: # Print debug information
 	@echo "DOCS_NAME:                        ${DOCS_NAME}"
 	@echo "DOCS_SOURCE_DIR:                  ${DOCS_SOURCE_DIR}"
 	@echo "DOCS_BUILD_DIR:                   ${DOCS_BUILD_DIR}"
-	@echo "PYPI_ARTIFACTORY_CREDENTIALS_USR: ${PYPI_ARTIFACTORY_CREDENTIALS_USR} "
 	@echo
 	@echo "vivarium_build_utils version:     $(shell python -c "import importlib.metadata; print(importlib.metadata.version('vivarium_build_utils'))" 2>/dev/null || echo "unknown")"
 	@echo
@@ -173,7 +179,19 @@ install: ENV_REQS?=dev
 install: UV_FLAGS?=
 install: CHANGED_LIBS?=
 install: # Install package and dependencies
-	pip install uv
+# A repo with uv.lock builds its environment from the lock. `install` would resolve
+# outside the lock and use whatever pip is on PATH, since uv venvs have none. Jenkins
+# and monorepo libs are exempt, so a repo that has not opted in to the uv pipeline,
+# or a stray lock in libs/<pkg>, still builds.
+	@if [ "$(USES_UV_LOCK)" = "yes" ] && [ -z "$${JENKINS_URL}" ]; then \
+		echo "ERROR: this repo builds its environment from uv.lock, so 'make install' is disabled."; \
+		echo "Run 'make build-env' instead."; \
+		exit 1; \
+	fi
+	@command -v uv > /dev/null || { \
+		echo "ERROR: uv is not on PATH. Install it: https://docs.astral.sh/uv/getting-started/installation/"; \
+		exit 1; \
+	}
 	uv pip install --upgrade pip setuptools ${UV_FLAGS}
 	@if [ -z "$(strip $(CHANGED_LIBS))" ]; then \
 		set -x; uv pip install -e .[${ENV_REQS}] ${EDITABLE_COMPAT_FLAG} ${EXTRA_INDEX_FLAGS} ${UV_FLAGS}; \
@@ -251,7 +269,7 @@ test-docs: # Test documentation examples
 
 .PHONY: validate-tag
 validate-tag: # Validate that the release tag matches CHANGELOG and is a valid version bump
-    # The GitHub release workflows set RELEASE_TAG or GITHUB_REF_NAME. Jenkins sets
+    # The GitHub release workflows set RELEASE_TAG or GITHUB_REF_NAME. A local run sets
     # neither, so the tag defaults to the one tag-version creates.
 	@RELEASE_TAG="$${RELEASE_TAG:-$${GITHUB_REF_NAME:-${TAG_PREFIX}v${PACKAGE_VERSION}}}" \
 		python -m vivarium.build_utils.release_version validate-tag
@@ -268,43 +286,17 @@ tag-version: # Tag current version and push to git
 		git push origin "$$tag"; \
 	fi
 
-.PHONY: check-release-tag
-check-release-tag: # Fail if this version was already released from another commit
-    # Jenkins runs this before tag-version. tag-version skips an existing tag so a
-    # FORCE_DEPLOY redrive of the released commit works, but a later commit that
-    # didn't bump CHANGELOG.rst must not re-release the same version.
-	@tag="${TAG_PREFIX}v${PACKAGE_VERSION}"; \
-	if tagged=$$(git rev-parse -q --verify "refs/tags/$$tag^{commit}"); then \
-		if [ "$$tagged" != "$$(git rev-parse HEAD)" ]; then \
-			echo "ERROR: $$tag was already released from $$tagged; bump the CHANGELOG.rst version."; \
-			exit 1; \
-		fi; \
-	fi
-
 .PHONY: build-package
-build-package: # Build pip wheel package
-	pip install build
-	python -m build
+build-package: # Build the sdist and wheel with uv
+	uv build
 
 .PHONY: deploy-package-artifactory
 deploy-package-artifactory: # Deploy the package to Artifactory
-	@[ "${IHME_PYPI}" ] && echo "" > /dev/null || ( echo "IHME_PYPI is empty; cannot upload. This target is Jenkins/internal-only."; exit 1 )
+	@[ "${IHME_PYPI}" ] && echo "" > /dev/null || ( echo "IHME_PYPI is empty; cannot upload. This target is internal-only."; exit 1 )
 	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_USR}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_USR is not set, export using simsci artifactory credentials"; exit 1 )
 	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_PSW}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_PSW is not set, export using simsci artifactory credentials"; exit 1 )
-	pip install twine
-	twine upload --repository-url ${IHME_PYPI} -u ${PYPI_ARTIFACTORY_CREDENTIALS_USR} -p ${PYPI_ARTIFACTORY_CREDENTIALS_PSW} dist/*
-
-.PHONY: deploy-docs
-deploy-docs: # Deploy documentation to shared server
-	@[ "${DOCS_ROOT_PATH}" ] && echo "" > /dev/null || ( echo "DOCS_ROOT_PATH is not set"; exit 1 )
-	@[ "${DOCS_NAME}" ] && echo "" > /dev/null || ( echo "DOCS_NAME is empty; add a [project] name to pyproject.toml or pass DOCS_NAME explicitly"; exit 1 )
-	@case "${DOCS_NAME}" in *[@/]*) echo "DOCS_NAME '${DOCS_NAME}' looks like a Jenkins workspace name rather than a package name; refusing to publish"; exit 1 ;; esac
-	mkdir -m 0775 -p ${DOCS_ROOT_PATH}/${DOCS_NAME}/${PACKAGE_VERSION}
-	cp -R $(DOCS_BUILD_DIR)/html/* ${DOCS_ROOT_PATH}/${DOCS_NAME}/${PACKAGE_VERSION}
-	chmod -R 0775 ${DOCS_ROOT_PATH}/${DOCS_NAME}/${PACKAGE_VERSION}
-    # A beta's docs are published under its version but never become "current".
-	@case "${PACKAGE_VERSION}" in *b*) echo "Beta ${PACKAGE_VERSION}: not updating the 'current' link." ;; \
-		*) cd ${DOCS_ROOT_PATH}/${DOCS_NAME} && ln -nsfv ${PACKAGE_VERSION} current ;; esac
+	UV_PUBLISH_USERNAME="$${PYPI_ARTIFACTORY_CREDENTIALS_USR}" UV_PUBLISH_PASSWORD="$${PYPI_ARTIFACTORY_CREDENTIALS_PSW}" \
+		uv publish --publish-url ${IHME_PYPI} dist/*
 
 .PHONY: clean
 clean: # Clean build artifacts and temporary files
@@ -327,14 +319,6 @@ format: # Format code (isort and black)
 	isort $(LOCATIONS)
 	black $(LOCATIONS)
 
-.PHONY: manual-deploy-artifactory
-manual-deploy-artifactory: # Deploy package; only use if Jenkins deploy fails
-	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_USR}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_USR is not set, export using simsci artifactory credentials"; exit 1 )
-	@[ "${PYPI_ARTIFACTORY_CREDENTIALS_PSW}" ] && echo "" > /dev/null || ( echo "PYPI_ARTIFACTORY_CREDENTIALS_PSW is not set, export using simsci artifactory credentials"; exit 1 )
-	make build-package
-	make tag-version
-	make deploy-package-artifactory
-	
 # Model lineage tool - analyze git tag relationships
 # Usage: make model <command> [args]
 # Commands: list, base, contains, ancestors, check, matrix, tree, info, help
