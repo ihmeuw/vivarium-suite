@@ -16,9 +16,9 @@ import numpy as np
 import pandas as pd
 from vivarium.artifact import EntityKey
 from vivarium.gbd_mapping import causes, covariates, risk_factors
-from vivarium_inputs import interface
-from vivarium_inputs import utilities as vi_utils
-from vivarium_inputs.mapping_extension import alternative_risk_factors
+from vivarium.inputs import interface
+from vivarium.inputs import utilities as vi_utils
+from vivarium.inputs.mapping_extension import alternative_risk_factors
 
 from {{cookiecutter.package_name}}.constants import data_keys
 

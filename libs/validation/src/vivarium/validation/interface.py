@@ -910,7 +910,7 @@ class ValidationContext:
             )
         # If we can't find the age groups in the artifact, get them directly from vivarium inputs
         except ArtifactException:
-            from vivarium_inputs import get_age_bins
+            from vivarium.inputs import get_age_bins
 
             age_groups = get_age_bins()
 
@@ -943,7 +943,7 @@ class ValidationContext:
     ) -> pd.DataFrame:
         """Format the output of a get_draws call to data schema conventions for the validation context."""
         # Deferred: vivarium-inputs is artifactory-only and lives in the `gbd` extra.
-        from vivarium_inputs import utilities as vi
+        from vivarium.inputs import utilities as vi
 
         if "relative_risk" in data_key:
             data = vi.get_affected_measure_column(data)

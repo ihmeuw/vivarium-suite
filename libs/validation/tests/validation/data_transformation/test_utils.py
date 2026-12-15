@@ -10,6 +10,6 @@ def test_vi_vivarium_columns_matches_upstream() -> None:
     upstream drift; it only runs where ``vivarium-inputs`` is installed, which
     the package-level conftest already gates on.
     """
-    from vivarium_inputs.globals import VIVARIUM_COLUMNS
+    from vivarium.inputs.globals import VIVARIUM_COLUMNS
 
     assert VI_VIVARIUM_COLUMNS == list(VIVARIUM_COLUMNS)

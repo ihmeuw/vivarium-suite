@@ -2,16 +2,14 @@ from collections.abc import Callable, Collection
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, cast
-from unittest import mock
 
 import pandas as pd
 import pytest
-from _pytest.logging import LogCaptureFixture
 from pandas.testing import assert_frame_equal
 from pytest_check import check
 from pytest_mock import MockFixture
 from vivarium.fuzzy_checker import TestResult
-from vivarium_inputs import interface
+from vivarium.inputs import interface
 
 from vivarium.validation.bundle import RatioMeasureDataBundle
 from vivarium.validation.comparison import (
@@ -27,7 +25,7 @@ from vivarium.validation.constants import (
     DataSource,
 )
 from vivarium.validation.data_loader import DataLoader
-from vivarium.validation.data_transformation import age_groups, calculations
+from vivarium.validation.data_transformation import calculations
 from vivarium.validation.data_transformation.measures import Incidence, RatioMeasure
 
 

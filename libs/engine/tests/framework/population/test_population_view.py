@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 import inspect
-import random
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -33,6 +33,7 @@ from vivarium.engine.framework.population import (
     PopulationError,
     PopulationManager,
     PopulationView,
+    SimulantData,
 )
 from vivarium.engine.testing_utilities import TestPopulation
 
@@ -795,9 +796,17 @@ def test__build_query_handles_tracked_queries(
 ##############################
 
 
-def _stage(manager: PopulationManager, index: pd.Index[int]) -> None:
+def _stage(
+    manager: PopulationManager, index: pd.Index[int], columns: Iterable[str] = ()
+) -> None:
     """Put the manager mid-creation-pass with ``index`` staged."""
+
+    def initializer(pop_data: SimulantData) -> None:
+        pass
+
     manager._staged_simulants = pd.DataFrame(index=index)
+    manager._registered_initializers[initializer] = list(columns)
+    manager._running_initializer = initializer
 
 
 def test_population_view_initialize_format_fail(
@@ -881,7 +890,7 @@ def test_population_view_initialize_init(
         pytest.skip()
 
     pv = pies_and_cubes_pop_mgr.get_view(CubeComponent())
-    _stage(pies_and_cubes_pop_mgr, update_index)
+    _stage(pies_and_cubes_pop_mgr, update_index, population_update_new_cols.columns)
 
     pv.initialize(population_update_new_cols)
 
@@ -900,7 +909,7 @@ def test_population_view_initialize_add(
         pytest.skip()
 
     pv_pies = pies_and_cubes_pop_mgr.get_view(PieComponent())
-    _stage(pies_and_cubes_pop_mgr, update_index)
+    _stage(pies_and_cubes_pop_mgr, update_index, population_update.columns)
     pv_pies.initialize(population_update)
 
     staged = pies_and_cubes_pop_mgr._staged_simulants

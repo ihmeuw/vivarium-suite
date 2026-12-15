@@ -21,6 +21,11 @@ then run the cookiecutter:
    cd /path/to/parent/directory
    cookiecutter git@github.com:ihmeuw/vivarium-suite.git --directory tools/model-template
 
+A hook then runs ``uv lock`` in the new repository to create ``uv.lock``, so you
+need `uv <https://docs.astral.sh/uv/>`_ on your PATH and access to the IHME network.
+Commit ``uv.lock`` with the rest of the new repository. If the hook cannot lock, it
+says so, and you run ``make lock-versions`` in the new repository later.
+
 Complete instructions for setting up a new model repository can be found
 `on the hub <https://hub.ihme.washington.edu/display/SSE/Creating+A+New+Model+Repository>`_.
 

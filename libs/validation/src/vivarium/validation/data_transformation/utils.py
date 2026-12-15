@@ -10,7 +10,7 @@ from vivarium.validation.constants import INPUT_DATA_INDEX_NAMES
 F = TypeVar("F", bound=Callable[..., Any])
 
 # FIXME [MIC-7445]
-# Mirrors vivarium_inputs.globals.VIVARIUM_COLUMNS, defined locally so the non-GBD
+# Mirrors vivarium.inputs.globals.VIVARIUM_COLUMNS, defined locally so the non-GBD
 # schema path stays usable without the artifactory-only `gbd` extra. Guarded against
 # upstream drift by test_vi_vivarium_columns_matches_upstream.
 VI_VIVARIUM_COLUMNS = [
@@ -124,7 +124,7 @@ def get_measure_index_names(data_key: str, data_schema: str = "gbd") -> list[str
     measure = data_key.split(".")[-1]
     if data_schema == "gbd":
         # Deferred: vivarium-inputs is artifactory-only and lives in the `gbd` extra.
-        from vivarium_inputs.globals import DEMOGRAPHIC_COLUMNS
+        from vivarium.inputs.globals import DEMOGRAPHIC_COLUMNS
 
         measure_cols = list(DEMOGRAPHIC_COLUMNS)
     else:

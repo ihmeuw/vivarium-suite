@@ -713,9 +713,8 @@ class TestDeprecationDeadline:
 
 
 class TestSimVerbosity:
-    """Per-simulation verbosity must reach the assembled ``extra_args`` on the
-    ``run`` subcommand, both via the ``-s`` count and the deprecated
-    ``--sim-verbosity`` value option."""
+    """Per-simulation verbosity from the ``-s`` flag must reach the assembled
+    ``extra_args`` on the ``run`` subcommand."""
 
     @staticmethod
     def _full_config(
@@ -754,15 +753,3 @@ class TestSimVerbosity:
             )
         assert result.exit_code == 0, result.output
         assert mock_main.call_args.kwargs["extra_args"]["sim_verbosity"] == expected
-
-    def test_deprecated_value_reaches_extra_args(
-        self, tmp_path: Path, model_spec: Path, branch_config: Path, result_dir: Path
-    ) -> None:
-        config = self._full_config(tmp_path, model_spec, branch_config, result_dir)
-        with patch(_RUNNER_MAIN) as mock_main:
-            result = CliRunner().invoke(
-                psimulate,
-                ["run", "--run-config", str(config), "--sim-verbosity", "2"],
-            )
-        assert result.exit_code == 0, result.output
-        assert mock_main.call_args.kwargs["extra_args"]["sim_verbosity"] == 2

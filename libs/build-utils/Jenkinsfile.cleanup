@@ -1,3 +1,5 @@
+@Library('vivarium_build_utils') _
+
 pipeline {
     agent none // Defined explicitly in each stage
     
@@ -5,9 +7,8 @@ pipeline {
         DIRS_TO_CLEAN_PER_NODE = '/tmp,/opt/jenkins/workspace'
         DIRS_TO_CLEAN_SHARED = '/mnt/team/simulation_science/priv/engineering/jenkins/envs'
         DAYS_OLD = '1'
-        // Branch and PR builds and the nightly shared-env job install with the uv cache, which
-        // keeps every wheel version it has seen, so `uv cache prune` does not shrink it. Clean
-        // it fully once a week.
+        // Branch and PR builds install with the uv cache, which keeps every wheel version it
+        // has seen, so `uv cache prune` does not shrink it. Clean it fully once a week.
         UV_CACHE_CLEAN_DAY = 'Sunday'
         // Builds keep their pip and uv caches here (see reusable_pipeline.groovy).
         XDG_CACHE_HOME = '/svc-simsci/pip-cache'
@@ -255,22 +256,30 @@ def cleanDirs(cleanupType) {
 
 def manageUvCache() {
     boolean cleanToday = new Date().format('EEEE') == env.UV_CACHE_CLEAN_DAY
-    String uvDir = "${env.WORKSPACE}@tmp/uv"
-    sh """
+    // Find the cache and log its size. The log lines go to stderr, so stdout holds only
+    // the cache directory, and only when it exists.
+    String cacheDir = sh(returnStdout: true, script: """
         set -e
         cache_dir="\${UV_CACHE_DIR:-\${XDG_CACHE_HOME:-\$HOME/.cache}/uv}"
         if [ ! -d "\$cache_dir" ]; then
-            echo "No uv cache at \$cache_dir on \$(hostname)"
+            echo "No uv cache at \$cache_dir on \$(hostname)" >&2
             exit 0
         fi
-        echo "uv cache size on \$(hostname): \$(du -sh "\$cache_dir" | cut -f1) (\$cache_dir)"
-        if [ "${cleanToday}" != "true" ]; then
-            exit 0
-        fi
-        /svc-simsci/miniconda3/bin/python -m pip install --quiet --target "${uvDir}" uv
+        echo "uv cache size on \$(hostname): \$(du -sh "\$cache_dir" | cut -f1) (\$cache_dir)" >&2
+        echo "\$cache_dir"
+    """).trim()
+    // A node without a cache has nothing to clean, so it does not need uv.
+    // Only the cleaning day runs uv. The other days just log the cache size.
+    if (!cacheDir || !cleanToday) {
+        return
+    }
+    // Cleanup uses the same shared uv as the builds.
+    String uv = require_uv()
+    sh """
+        set -e
         # uv waits for builds that are using the cache, so cap the wait: the node stages
         # run in turn, and one stuck stage would hold up the rest.
-        timeout 30m "${uvDir}/bin/uv" cache clean --cache-dir "\$cache_dir"
-        echo "uv cache size after clean: \$(du -sh "\$cache_dir" 2>/dev/null | cut -f1)"
+        timeout 30m '${uv}' cache clean --cache-dir '${cacheDir}'
+        echo "uv cache size after clean: \$(du -sh '${cacheDir}' 2>/dev/null | cut -f1)"
     """
 }

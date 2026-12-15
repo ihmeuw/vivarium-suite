@@ -12,12 +12,11 @@ for an example.
 
    No logging is done here. Logging is done in vivarium inputs itself and forwarded.
 """
-import numpy as np
 import pandas as pd
 from vivarium.artifact import EntityKey
 from vivarium.gbd_mapping import causes, covariates, risk_factors
-from vivarium_inputs import interface
-from vivarium_inputs.mapping_extension import alternative_risk_factors
+from vivarium.inputs import interface
+from vivarium.inputs.mapping_extension import alternative_risk_factors
 
 from vivarium.profiling.constants import data_keys
 

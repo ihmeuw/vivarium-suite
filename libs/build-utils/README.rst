@@ -32,6 +32,12 @@ This repository provides:
 Note: for help with the Make targets available to any environment with this repository
 installed, run `make help` in the terminal.
 
+The Make targets install, build and publish with `uv <https://docs.astral.sh/uv/>`_, so
+``make build-env``, ``make install``, ``make build-package`` and
+``make deploy-package-artifactory`` need ``uv`` on your ``PATH``. See
+`installing uv <https://docs.astral.sh/uv/getting-started/installation/>`_. Jenkins
+uses a uv that is installed by hand on each build node (see below).
+
 Monorepo support
 ================
 
@@ -71,7 +77,6 @@ standalone repo would, with one new argument::
 
   reusable_pipeline(
       test_types: ['unit', 'integration'],
-      deployable: true,
       env_reqs: 'ci_jenkins',  // pyproject.toml extra to install
   )
 
@@ -79,18 +84,47 @@ standalone repo would, with one new argument::
 install`` pulls in. Omit it (or leave empty) on standalone repos to keep
 base.mk's default of ``dev``.
 
-Deployable callers (``deployable: true``) can also pass
-``github_credentials_id: '<jenkins-credential-id>'`` to override the git
-credential used at deploy time for pushing the release tag. When omitted, the
-deploy stage falls back to the credential configured on the Multibranch
-Pipeline's branch source, which is the right default for most repos.
+Building from uv.lock
+---------------------
+
+A standalone repo with a committed ``uv.lock`` can pass ``uv_lock: true``. Jenkins
+then builds each Python version's environment with ``uv sync --locked`` instead of
+a conda environment and ``make install``, so CI installs exactly what the lock pins
+and fails if the lock is out of date. Lint, tests, and docs run in that venv as
+before.
+
+- ``env_reqs`` names the extras to sync, separated by commas. Unlike the conda
+  path, leaving it empty means no extras. A ``dev`` dependency group is still
+  installed, because ``uv sync`` includes it by default.
+- The project is installed as a regular package, not an editable one.
+- Jenkins uses one uv, installed by hand once in
+  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin``. It is on the
+  shared filesystem, so all builds and the weekly cleanup use the same uv. A build
+  fails with the install command if uv is missing. To install uv, or to replace it
+  with the latest release, run this as ``svc-simsci``::
+
+      curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin sh
+
+- uv installs the Pythons itself, in ``/svc-simsci/uv-python`` or, for Slurm builds,
+  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-python``. It skips a
+  Python version that is already there.
+- If ``uv.lock`` has git sources from private repos, pass
+  ``uv_git_credentials_id: '<jenkins-credential-id>'`` with a credential that can
+  read them. ``uv sync`` then runs with that credential.
+- Monorepo libs cannot use ``uv_lock``.
+- Jenkins loads the build-utils version that ``uv.lock`` pins, not the newest release.
+  So a build-utils release that changes CI reaches a repo with a ``uv.lock`` only when
+  that repo bumps build-utils and relocks.
+
+In a standalone repo with a ``uv.lock``, ``make install`` outside Jenkins errors
+and points to ``make build-env``, because it would install outside the lock.
 
 Tag prefix
 ----------
 
-The ``TAG_PREFIX`` environment variable controls ``make tag-version``,
-``make validate-tag``, and ``make check-release-tag``. It must be set consistently
-in all of them, or ``validate-tag`` will silently look at the wrong set of tags.
+The ``TAG_PREFIX`` environment variable controls ``make tag-version`` and
+``make validate-tag``. It must be set consistently in both, or ``validate-tag``
+will silently look at the wrong set of tags.
 
 - Standalone repos: leave unset. Tags are ``v<X.Y.Z>``.
 - Monorepo libs: set ``TAG_PREFIX=vivarium-<lib>-`` (e.g. ``vivarium-core-``).
@@ -122,15 +156,8 @@ from ``main``. A hotfix of the last final (``1.2.0 -> 1.2.1``) can release from
 ``main`` while ``1.3.0`` is in beta, and the next beta and the final still pass the
 step check.
 
-The Jenkins deploy runs ``make validate-tag`` before ``make tag-version``. Jenkins
-sets no release tag, so the target checks the tag ``tag-version`` would create,
-``${TAG_PREFIX}v${PACKAGE_VERSION}``. This also applies the one-step rule to final
-releases deployed by Jenkins, which it did not check before.
-
 ``PACKAGE_VERSION`` keeps the ``bN`` suffix, so ``make tag-version`` tags
-``v1.3.0b1`` and the Jenkins changelog check sees ``1.3.0b1 -> 1.3.0b2`` as a
-version update. ``make deploy-docs`` publishes a beta's docs under its version but
-leaves the ``current`` link on the last final.
+``v1.3.0b1``.
 
 pip and uv install a beta only when it is requested by version
 (``pip install <dist>==1.3.0b1``) or with ``--pre``, so a plain install keeps
@@ -143,7 +170,7 @@ Fetching from internal Artifactory
 ``EXTRA_INDEX_FLAGS`` for ``make install``. Override it to empty
 (``make install IHME_PYPI=``) in environments that can't reach IHME's network
 (e.g. GitHub Actions runners). ``make deploy-package-artifactory`` requires a
-non-empty ``IHME_PYPI`` and is Jenkins/internal-only.
+non-empty ``IHME_PYPI`` and is internal-only.
 
 Cross-library PRs
 -----------------
@@ -161,26 +188,6 @@ Unchanged dependencies still resolve from PyPI.
 ``CHANGED_LIBS`` is a no-op when empty, so single-package installs are unaffected.
 
 The GitHub Actions CI and release workflows wire this automatically.
-
-When a build deploys
-====================
-
-This applies to repos that pass ``deployable: true``; monorepo libs release
-through GitHub Actions instead and never reach the Jenkins deploy stage.
-
-Only a build **Jenkins started because it found a new commit** deploys on its
-own. If you do want to release from a build you started by hand, set
-``FORCE_DEPLOY``; that is also how to redrive a deploy that failed partway
-through.
-
-A deploy requires all of:
-
-- ``deployable: true``
-- the ``main`` branch
-- a deployable change since the last successful build
-- a new-commit build or ``FORCE_DEPLOY``
-- a version update in ``CHANGELOG.rst`` that wasn't already released from another commit
-- every check in this build passed
 
 Failing checks
 ==============
