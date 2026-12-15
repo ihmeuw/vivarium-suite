@@ -1,3 +1,9 @@
+**0.34.3 - 12/16/26**
+
+- ``environments``, ``make-commands``, ``framework-clis`` and ``continuous-integration``:
+  describe the uv venv that ``make build-env`` and Jenkins build for the monorepo
+  libraries, which no longer use conda
+
 **0.34.2 - 12/15/26**
 
 - ``team-conventions``: add a comment with the PR's link to its Jira ticket when a

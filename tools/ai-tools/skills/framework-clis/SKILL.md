@@ -7,7 +7,7 @@ description: Reference for the vivarium-ecosystem console scripts that a standar
 
 ## What this skill covers
 
-The vivarium-ecosystem console scripts that a standard model-repo environment puts on PATH. That is a conda env from `make build-env` in most `vivarium_gates_*` and similar repos, or the checkout's `.venv` in a repo with a committed `uv.lock`.
+The vivarium-ecosystem console scripts that a standard model-repo environment puts on PATH. That is the checkout's `.venv` in a repo with a committed `uv.lock`, which most model repos have, or a conda env from `make build-env` in a model repo that has not moved to uv. In a framework library, it is the lib's `.venv` from `make build-env`.
 
 | CLI | Ships in | Entry point | What it does |
 |---|---|---|---|

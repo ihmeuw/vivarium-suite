@@ -45,4 +45,4 @@ buildNumber:  3
 `reusable_pipeline` runs each python version as a parallel branch within a single build, so one console log carries output from all matrix axes intermixed. `searchBuildLog` hits are not partitioned by axis. Two reliable disambiguation signals:
 
 - Parallel stage entries are marked `[Pipeline] { (<Stage Name> - Python X.Y)` — searching this pattern first gives a stage map that lines from later searches can be cross-referenced against by line number.
-- Conda environment paths in the log carry the matrix axis as a suffix (e.g. `.../envs/.../<branch>-<build>-3.10` vs `.../<branch>-<build>-3.11`). Any log line containing one of these paths is unambiguous.
+- Environment paths in the log carry the matrix axis as a suffix (e.g. `.../envs/.../<branch>-<build>-3.10` vs `.../<branch>-<build>-3.11`). Any log line containing one of these paths is unambiguous.
