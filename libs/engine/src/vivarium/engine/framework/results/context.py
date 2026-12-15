@@ -481,7 +481,7 @@ class ResultsContext:
         if stratifications:
             pop_groups = filtered_pop.groupby(
                 [get_mapped_col_name(stratification) for stratification in stratifications],
-                observed=False,
+                observed=True,
             )
         else:
             pop_groups = filtered_pop.groupby(lambda _: "all")
