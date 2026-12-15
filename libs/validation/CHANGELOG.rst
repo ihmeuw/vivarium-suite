@@ -1,3 +1,9 @@
+**0.6.3 - 12/15/26**
+
+- Match age groups whose bounds are stored at different precisions when formatting a
+  DataFrame to a target age schema, instead of dropping their rows
+- Ignore overlaps within the age tolerance when rebinning age groups
+
 **0.6.2 - 12/09/26**
 
 - Import ``vivarium-inputs`` from its new path, ``vivarium.inputs``, and require
