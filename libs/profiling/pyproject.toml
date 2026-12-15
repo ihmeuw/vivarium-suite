@@ -57,7 +57,7 @@ data = [
 ]
 interactive = ["vivarium-dependencies[interactive]"]
 lint = ["vivarium-dependencies[lint]"]
-dev = ["vivarium-profiling[test,cluster,interactive,lint]"]
+dev = ["vivarium-profiling[test,cluster,interactive,lint,data]"]
 ci_github = ["vivarium-profiling[test,docs,lint]"]
 ci_jenkins = ["vivarium-profiling[ci_github,cluster]"]
 
