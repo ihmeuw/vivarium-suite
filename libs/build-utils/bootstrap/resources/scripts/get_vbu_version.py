@@ -8,7 +8,7 @@ bootstrap script in the /bootstrap/vars/ directory.
 This script:
 1. For a standalone repo whose uv.lock pins vivarium-build-utils, returns that pin
 2. Otherwise reads python_versions.json to get the maximum supported Python version
-3. Runs pip with --dry-run to resolve dependencies
+3. Runs ``uv pip install --dry-run`` in a temporary uv venv to resolve dependencies
 4. Extracts the vivarium-build-utils version from the output
 5. Returns the monorepo per-lib tag form (``vivarium-build-utils-v<X.Y.Z>``), or a
    commit SHA for a git pin
@@ -20,9 +20,13 @@ import os
 import re
 import subprocess
 import sys
-from typing import Optional
+import tempfile
+from typing import List, Optional
 
-MINICONDA_DIR = "/svc-simsci/vbu_bootstrap_envs/miniconda3"
+# The uv that Jenkins installs by hand (see require_uv.groovy), and the directory for
+# the Pythons it installs. Both are on the shared filesystem, so every node can use them.
+UV = "/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin/uv"
+UV_PYTHON_INSTALL_DIR = "/mnt/team/simulation_science/priv/engineering/jenkins/uv-python"
 IHME_PYPI = "https://artifactory.ihme.washington.edu/artifactory/api/pypi/pypi-shared/"
 
 
@@ -127,51 +131,58 @@ def _get_max_python_version() -> str:
 
 
 def _run_pip_dry_run(python_version: str) -> str:
-    """Run pip install --dry-run and return the output.
+    """Run ``uv pip install --dry-run`` and return the output.
 
-    Notes
-    -----
-    This function uses previously-created python-only environments located
-    on our shared filesystem, e.g. py311, py312, etc.
+    The dry run targets a temporary venv with a uv-managed Python at
+    ``python_version``. uv installs that Python if it is not there yet.
     """
-    # Format python version for conda environment (e.g., "3.11" -> "311")
-    env_version = python_version.replace(".", "")
-
-    # Construct the command to activate conda environment and run pip
-    # NOTE: if updating supported python versions, be sure to create a new
-    # conda environment with the appropriate python version and uv installed
-    # at MINICONDA_DIR/envs/py{env_version}
-    #
     # NOTE: We pass `vivarium-build-utils` alongside `.` so the dry-run always resolves
     # vbu, even when the lib's pyproject doesn't declare it. For libs that do declare
     # vbu, the bare requirement adds no constraint and the existing pin drives resolution.
-    cmd = f"""
-    source {MINICONDA_DIR}/etc/profile.d/conda.sh
-    conda activate py{env_version}
-    uv pip install --dry-run . vivarium-build-utils --extra-index-url {IHME_PYPI}simple/ --index-strategy unsafe-best-match --no-cache
-    """
-
-    output = _run_uv(cmd)
-
-    if "vivarium-build-utils @ file://" in output:
-        # When the lib IS vivarium-build-utils, we need to run the dry-run again w/o `.`.
-        vbu_cmd = f"""
-        source {MINICONDA_DIR}/etc/profile.d/conda.sh
-        conda activate py{env_version}
-        uv pip install --dry-run vivarium-build-utils --extra-index-url {IHME_PYPI}simple/ --index-strategy unsafe-best-match --no-cache
-        """
-        output = _run_uv(vbu_cmd)
-
+    with tempfile.TemporaryDirectory() as temp_dir:
+        venv = os.path.join(temp_dir, "venv")
+        _run_uv([UV, "venv", "--python", python_version, venv])
+        dry_run = [
+            UV,
+            "pip",
+            "install",
+            "--dry-run",
+            "--python",
+            venv,
+            "--extra-index-url",
+            f"{IHME_PYPI}simple/",
+            "--index-strategy",
+            "unsafe-best-match",
+            "--no-cache",
+        ]
+        output = _run_uv(dry_run + [".", "vivarium-build-utils"])
+        if "vivarium-build-utils @ file://" in output:
+            # When the lib IS vivarium-build-utils, we need to run the dry-run again w/o `.`.
+            output = _run_uv(dry_run + ["vivarium-build-utils"])
     return output
 
 
-def _run_uv(cmd: str) -> str:
+def _run_uv(command: List[str]) -> str:
+    """Run a uv command and return its stderr, where uv writes its report."""
+    env = {
+        **os.environ,
+        "UV_PYTHON_INSTALL_DIR": UV_PYTHON_INSTALL_DIR,
+        "UV_PYTHON_PREFERENCE": "only-managed",
+        # Without this, installing a Python also writes a python3.X link into
+        # the service account's ~/.local/bin.
+        "UV_PYTHON_INSTALL_BIN": "0",
+    }
     try:
-        result = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=True)
-        # NOTE: uv evidently sends output to stderr
+        result = subprocess.run(command, capture_output=True, text=True, check=True, env=env)
         return result.stderr
+    except FileNotFoundError:
+        print(
+            f"ERROR: Could not run {UV}. See require_uv.groovy to install it.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     except subprocess.CalledProcessError as e:
-        print(f"ERROR: Failed to run pip dry-run: {e}", file=sys.stderr)
+        print(f"ERROR: Failed to run {' '.join(command)}: {e}", file=sys.stderr)
         print(f"STDERR: {e.stderr}", file=sys.stderr)
         sys.exit(1)
 
