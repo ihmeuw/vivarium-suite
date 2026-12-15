@@ -32,7 +32,7 @@ classifiers = [
 dependencies = [
     # NOTE: Must import pytest as runtime dep in order to auto-load plugins
     "vivarium-dependencies[numpy,pytest]>=2.0.0,<3.0.0",
-    "vivarium-build-utils>=4.0.0,<5.0.0",
+    "vivarium-build-utils>=5.0.0,<6.0.0",
 ]
 
 [project.optional-dependencies]

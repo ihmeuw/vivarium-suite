@@ -1,3 +1,8 @@
+**7.1.2 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+
 **7.1.1 - 09/22/26**
 
 - Fail fast when ``make build-env`` fails and tear down the partially-built

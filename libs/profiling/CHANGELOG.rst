@@ -1,3 +1,11 @@
+**0.8.3 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+- Make ``make build-env`` match the other framework libraries: drop the ``type`` and
+  ``lfs`` arguments and the redis install. The ``dev`` extra now includes ``data``, so
+  one environment can run simulations and build artifacts
+
 **0.8.2 - 12/09/26**
 
 - Import ``vivarium-inputs`` from its new path, ``vivarium.inputs``, and require

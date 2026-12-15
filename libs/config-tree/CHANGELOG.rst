@@ -1,3 +1,8 @@
+**5.2.3 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+
 **5.2.2 - 11/17/26**
 
 - Cap ``vivarium-dependencies`` below 3.0.0
