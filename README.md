@@ -48,19 +48,22 @@ Setup and usage are in [`tools/ai-tools-public/README.rst`](tools/ai-tools-publi
 
 ## Local development
 
-Each package has its own development environment. From the package directory:
+Each package has its own development environment, a [uv](https://docs.astral.sh/uv/)
+venv in the package directory. You need `uv` on your `PATH`, but not conda or Python.
+From the package directory:
 
 ```bash
 cd libs/engine
-make build-env name=vivarium-dev
-conda activate vivarium-dev
+make build-env
+source .venv/bin/activate
 ```
+
+`make build-env name=<name>` builds `.venvs/<name>` instead, so a package can have
+several environments.
 
 To install a package into an already-active environment:
 
 ```bash
-pip install -e "libs/engine[dev]"
-# or with uv:
 uv pip install -e "libs/engine[dev]"
 ```
 
