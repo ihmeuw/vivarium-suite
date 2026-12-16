@@ -1,3 +1,8 @@
+**0.34.2 - 12/14/26**
+
+- ``team-conventions``: add a comment with the PR's link to its Jira ticket when a
+  new PR is opened
+
 **0.34.1 - 12/09/26**
 
 - ``framework-clis``: point ``update_gbd_round`` at its new entry point,
