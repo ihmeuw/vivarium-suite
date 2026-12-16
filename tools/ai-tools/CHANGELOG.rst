@@ -1,4 +1,4 @@
-**0.34.2 - 12/14/26**
+**0.34.2 - 12/15/26**
 
 - ``team-conventions``: add a comment with the PR's link to its Jira ticket when a
   new PR is opened
