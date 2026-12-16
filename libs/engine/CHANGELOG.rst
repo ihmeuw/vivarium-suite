@@ -1,3 +1,8 @@
+**6.2.2 - 12/16/26**
+
+- Fix the two type errors that mypy 2.5.0 reports. ``rate_to_probability`` now always
+  returns float64
+
 **6.2.1 - 12/15/26**
 
 - Aggregate results only over groups that have simulants
