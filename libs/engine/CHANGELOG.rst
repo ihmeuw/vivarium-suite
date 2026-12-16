@@ -1,3 +1,7 @@
+**6.2.1 - 12/15/26**
+
+- Aggregate results only over groups that have simulants
+
 **6.2.0 - 12/02/26**
 
 - Raise a ``PopulationError`` when a population initializer creates a column it did

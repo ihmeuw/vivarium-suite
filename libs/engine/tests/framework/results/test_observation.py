@@ -198,6 +198,54 @@ def test_stratified_observation__expand_index(
         assert aggregates.equals(full_idx_aggregates)
 
 
+@pytest.mark.parametrize("stratifications", [["familiar"], ["familiar", "house"]])
+def test_stratified_observation__expand_index_categorical(
+    stratifications: list[str], stratified_observation: StratifiedObservation
+) -> None:
+    """Test that categorical levels expand to every category of their dtype,
+    including categories missing from the aggregates."""
+    registered = {"familiar": FAMILIARS, "house": HOUSE_CATEGORIES}
+    dtypes = {
+        name: pd.CategoricalDtype(cats, ordered=True) for name, cats in registered.items()
+    }
+    # Two simulants: an owl and a cat, both in hufflepuff.
+    observed = {"familiar": ["owl", "cat"], "house": ["hufflepuff"]}
+    population = pd.DataFrame(
+        {
+            "familiar": pd.Categorical(["owl", "cat"], dtype=dtypes["familiar"]),
+            "house": pd.Categorical(["hufflepuff", "hufflepuff"], dtype=dtypes["house"]),
+            VALUE_COLUMN: [1.0, 2.0],
+        }
+    )
+    # Group as the results context does. With observed=True, the index levels
+    # hold only the observed categories.
+    aggregates = population.groupby(stratifications, observed=True)[[VALUE_COLUMN]].sum()
+    observed_levels = (
+        aggregates.index.levels
+        if isinstance(aggregates.index, pd.MultiIndex)
+        else [aggregates.index]
+    )
+    assert [list(level) for level in observed_levels] == [
+        observed[s] for s in stratifications
+    ]
+
+    # Every combination of registered categories, with 0 where no simulant is.
+    expected_levels = [
+        pd.CategoricalIndex(registered[s], dtype=dtypes[s], name=s) for s in stratifications
+    ]
+    expected_index = (
+        pd.MultiIndex.from_product(expected_levels)
+        if len(expected_levels) > 1
+        else expected_levels[0]
+    )
+    expected = pd.DataFrame({VALUE_COLUMN: 0.0}, index=expected_index)
+    expected.loc[aggregates.index, VALUE_COLUMN] = [1.0, 2.0]
+
+    expanded = stratified_observation._expand_index(aggregates=aggregates)
+
+    pd.testing.assert_frame_equal(expanded, expected)
+
+
 @pytest.mark.parametrize(
     "stratifications",
     [

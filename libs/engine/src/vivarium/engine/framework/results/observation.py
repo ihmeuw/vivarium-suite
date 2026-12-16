@@ -24,7 +24,7 @@ import itertools
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 from pandas.api.types import CategoricalDtype
@@ -404,11 +404,26 @@ class StratifiedObservation(Observation):
 
     @staticmethod
     def _expand_index(aggregates: pd.DataFrame) -> pd.DataFrame:
-        """Includes all stratifications in the results by filling missing values with 0."""
+        """Include every combination of stratification categories, filling missing values with 0.
+
+        Categorical index levels expand to all categories of their dtype, which
+        are the stratification's registered categories, even those with no
+        simulants. Other levels expand to their own values.
+        """
+
+        def _full_level(level: pd.Index[Any]) -> pd.Index[Any]:
+            if isinstance(level.dtype, CategoricalDtype):
+                return pd.CategoricalIndex(
+                    level.dtype.categories, dtype=level.dtype, name=level.name
+                )
+            return level
+
         full_idx = (
-            pd.MultiIndex.from_product(aggregates.index.levels)
+            pd.MultiIndex.from_product(
+                [_full_level(level) for level in aggregates.index.levels]
+            )
             if isinstance(aggregates.index, pd.MultiIndex)
-            else aggregates.index
+            else _full_level(aggregates.index)
         )
         aggregates = aggregates.reindex(full_idx).fillna(0.0)
         return aggregates
