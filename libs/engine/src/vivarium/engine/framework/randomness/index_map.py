@@ -196,6 +196,7 @@ class IndexMap:
         self,
         column: pd.Series[pd.Timestamp]
         | pd.Series[datetime]
+        | pd.Series[datetime | int]
         | pd.Series[int]
         | pd.Series[float],
     ) -> pd.Series[int]:

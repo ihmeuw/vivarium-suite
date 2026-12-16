@@ -131,7 +131,7 @@ def rate_to_probability(
         # NOTE: The default behavior for randomness streams is to use a rate that is already
         # scaled to the time step which is why the default time scaling factor is 1.0.
         # Use asarray to handle both scalars and arrays
-        probability = np.asarray(rate) * time_scaling_factor
+        probability = np.asarray(rate, dtype=np.float64) * time_scaling_factor
 
         # Clip to 1.0 if the probability is greater than 1.0.
         if np.any(probability > 1.0):
@@ -142,7 +142,7 @@ def rate_to_probability(
             )
     else:
         # NOTE: Cap the rate at 250 to avoid floating point underflow issues
-        rate = np.asarray(rate)
+        rate = np.asarray(rate, dtype=np.float64)
         rate[rate > 250] = 250.0
         probability = 1 - np.exp(-rate * time_scaling_factor)
 
