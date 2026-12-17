@@ -1,4 +1,4 @@
-**5.0.0 - 12/16/26**
+**5.0.0 - 12/17/26**
 
 - **Breaking change.** Build Jenkins environments in a uv venv instead of a conda
   environment. ``base.mk`` loses the ``create-env`` and ``setup-slack`` targets and the
