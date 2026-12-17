@@ -85,11 +85,11 @@ def test_rejects_bad_timestamp_value(package_dir: Path, make_env: dict[str, str]
     assert "'include_timestamp' must be one of: yes no, got 'maybe'" in result.stderr
 
 
-@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "a b"])
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "a b", "a\\b", "a@b"])
 def test_rejects_bad_names(package_dir: Path, make_env: dict[str, str], name: str) -> None:
     result = _build_env(package_dir, make_env, f"name={name}")
     assert result.returncode != 0
-    assert "'name' must be a single directory name" in result.stderr
+    assert "'name' may only contain letters, digits" in result.stderr
 
 
 def test_refuses_directory_that_is_not_a_venv(
