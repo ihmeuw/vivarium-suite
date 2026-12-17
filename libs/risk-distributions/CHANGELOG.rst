@@ -1,4 +1,4 @@
-**3.3.1 - 12/16/26**
+**3.3.1 - 12/17/26**
 
 - Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
 - Build the development environment in a uv venv with ``make build-env``
