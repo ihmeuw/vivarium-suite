@@ -23,8 +23,9 @@ import sys
 import tempfile
 from typing import List, Optional
 
-# The uv that Jenkins installs by hand (see require_uv.groovy), and the directory for
-# the Pythons it installs. Both are on the shared filesystem, so every node can use them.
+# The uv for Jenkins builds, which an engineer installed by hand (see require_uv.groovy),
+# and the directory where uv installs Pythons during builds. Both are on the shared
+# filesystem, so every node can use them.
 UV = "/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin/uv"
 UV_PYTHON_INSTALL_DIR = "/mnt/team/simulation_science/priv/engineering/jenkins/uv-python"
 IHME_PYPI = "https://artifactory.ihme.washington.edu/artifactory/api/pypi/pypi-shared/"
