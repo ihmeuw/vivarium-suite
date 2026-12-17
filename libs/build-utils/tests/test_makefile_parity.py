@@ -18,7 +18,7 @@ DIVERGENT_PACKAGES = {
     # This package is vivarium-build-utils, so it bootstraps from the local
     # checkout; installing from PyPI would test a different copy of itself.
     "build-utils",
-    # Carries extra build-env arguments (type, lfs, include_timestamp).
+    # Carries an extra build-env argument (include_timestamp).
     "profiling",
     # Overrides LOCATIONS; ships no Python source for lint to walk.
     "dependencies",

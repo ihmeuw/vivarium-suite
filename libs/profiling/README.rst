@@ -22,18 +22,15 @@ https://github.com/ihmeuw/vivarium-suite.
 Supported Python versions: 3.11, 3.12, 3.13
 
 **HDF5 backing storage.** Vivarium uses the Hierarchical Data Format (HDF) for its
-data artifacts, and the libraries pip needs to read these files may not be present
-on your system. If you encounter HDF5-related errors, install the system tooling
-into your conda env:
-
-.. code-block:: bash
-
-   conda install hdf5
+data artifacts. The PyPI wheels of ``tables`` include the HDF5 library, so most
+platforms need nothing more. If no wheel fits your platform, ``tables`` builds from
+source and needs the HDF5 library on your system.
 
 **git-lfs and data artifacts.** When cloning the monorepo, large data artifacts
-are stored via ``git-lfs``. A clone that completes very quickly likely fetched
-only the checksum files rather than the artifacts themselves, and your simulations
-will fail. If you suspect this happened, pull the data explicitly:
+are stored via ``git-lfs``. Install ``git-lfs`` with your system's package manager
+and run ``git lfs install`` once before you clone. A clone that completes very quickly
+likely fetched only the checksum files rather than the artifacts themselves, and your
+simulations will fail. If you suspect this happened, pull the data explicitly:
 
 .. code-block:: bash
 

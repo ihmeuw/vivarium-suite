@@ -1,3 +1,8 @@
+**5.2.1 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+
 **5.2.0 - 12/02/26**
 
 - Accept ``.venv`` as the project venv in the current directory in ``resolve_env_prefix``

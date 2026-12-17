@@ -34,12 +34,12 @@ Development
 
 To iterate on the template itself:
 
-1. Create a conda environment or virtualenv to isolate your development environment.
+1. Create a virtual environment to isolate your development environment.
 2. Install the dependencies:
 
    .. code-block:: bash
 
-      pip install -r requirements.txt
+      uv pip install -r requirements.txt
 
 3. To test out your changes, run the following, where ``<path>`` is the path to
    your local ``tools/model-template/`` directory. That command creates an

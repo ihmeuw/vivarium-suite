@@ -100,18 +100,18 @@ def test_fails_clearly_without_uv(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "subdir, with_lock, uv_steps",
+    "subdir, with_lock",
     [
-        ("repo", True, True),
-        ("repo", False, False),
-        ("libs/engine", True, False),
+        ("repo", True),
+        ("repo", False),
+        ("libs/engine", True),
     ],
-    ids=["uv-repo", "conda-repo", "monorepo-lib"],
+    ids=["uv-repo", "no-lock-repo", "monorepo-lib"],
 )
 def test_help_lists_the_build_steps_for_the_repo(
-    tmp_path: Path, subdir: str, with_lock: bool, uv_steps: bool
+    tmp_path: Path, subdir: str, with_lock: bool
 ) -> None:
-    """``make help`` gives the uv steps only in a standalone repo with ``uv.lock``."""
+    """``make help`` gives the same build steps in every kind of repo."""
     directory = tmp_path / subdir
     directory.mkdir(parents=True)
     if with_lock:
@@ -123,6 +123,6 @@ def test_help_lists_the_build_steps_for_the_repo(
         text=True,
     )
     assert result.returncode == 0
-    assert ("Build .venv from uv.lock" in result.stdout) is uv_steps
-    assert ("create-env" in result.stdout) is not uv_steps
+    assert "1. build-env" in result.stdout
+    assert "Build an environment and install the package" in result.stdout
     assert "including this repo's own" in result.stdout

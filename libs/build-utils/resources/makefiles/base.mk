@@ -67,16 +67,10 @@ IHME_PYPI ?= https://artifactory.ihme.washington.edu/artifactory/api/pypi/pypi-s
 # command rather than `--extra-index-url simple/` which would be a broken URL.
 EXTRA_INDEX_FLAGS = $(if $(IHME_PYPI),--extra-index-url ${IHME_PYPI}simple/ --index-strategy unsafe-best-match,)
 
-# If CONDA_ENV_PATH is set (from a Jenkins build), use the -p flag when making Conda env in
-# order to make env at specific path. Otherwise, make a named env at the default path using
-# the -n flag.
-# Use the last Python version from python_versions.json if it exists,
-# otherwise fall back to 3.12.
+# The newest Python version in python_versions.json, or 3.12 if there is no such file.
+# Read with grep, not python, so it works when no python is on PATH.
 _PY_VERSIONS_FILE := $(wildcard python_versions.json)
-PYTHON_VERSION ?= $(if $(_PY_VERSIONS_FILE),$(shell python -c \
-        "import json; print(json.load(open('python_versions.json'))[-1])"),3.12)
-CONDA_ENV_NAME ?= ${PACKAGE_DIR}_py${PYTHON_VERSION}
-CONDA_ENV_CREATION_FLAG = $(if $(CONDA_ENV_PATH),-p ${CONDA_ENV_PATH},-n ${CONDA_ENV_NAME})
+PYTHON_VERSION ?= $(if $(_PY_VERSIONS_FILE),$(shell grep -oE '"[0-9]+\.[0-9]+"' python_versions.json | tr -d '"' | sort -V | tail -n 1),3.12)
 
 .PHONY: help
 help: # Curated help message 
@@ -107,8 +101,7 @@ help: # Curated help message
 	echo "====================="; \
 	echo; \
 	echo "Run the following targets (in order) to mimic a Jenkins build:"; \
-	if [ "$(USES_UV_LOCK)" = "yes" ]; then \
-	echo "  1. build-env                        Build .venv from uv.lock"; \
+	echo "  1. build-env                        Build an environment and install the package"; \
 	echo "  2. lint                             Check for formatting errors"; \
 	echo "  3. mypy                             (optional) Check for type hinting errors"; \
 	echo "  4. test-<test-type>                 Run specific tests (unit, integration,"; \
@@ -116,17 +109,6 @@ help: # Curated help message
 	echo "  5. build-docs                       Build documentation"; \
 	echo "  6. test-docs                        Test documentation examples"; \
 	echo "  7. clean                            Clean build artifacts and temporary files"; \
-	else \
-	echo "  1. create-env                       Create a new conda environment"; \
-	echo "  2. install                          Install package and dependencies"; \
-	echo "  3. lint                             Check for formatting errors"; \
-	echo "  4. mypy                             (optional) Check for type hinting errors"; \
-	echo "  5. test-<test-type>                 Run specific tests (unit, integration,"; \
-	echo "                                      e2e, all); include RUNSLOW=true if desired"; \
-	echo "  6. build-docs                       Build documentation"; \
-	echo "  7. test-docs                        Test documentation examples"; \
-	echo "  8. clean                            Clean build artifacts and temporary files"; \
-	fi; \
 	echo) | less
 
 ######################
@@ -149,7 +131,6 @@ list: # Print available Make targets
 debug: # Print debug information
 	@echo
 	@echo "'make' invoked with these environment variables:"
-	@echo "CONDA_ENV_NAME:                   ${CONDA_ENV_NAME}"
 	@echo "PYTHON_VERSION:                   ${PYTHON_VERSION}"
 	@echo "IHME_PYPI:                        ${IHME_PYPI}"
 	@echo "LOCATIONS:                        ${LOCATIONS}"
@@ -166,23 +147,14 @@ debug: # Print debug information
 # Jenkins build targets #
 #########################
 
-.PHONY: create-env
-create-env: # Create a new conda environment
-# env name: {PACKAGE_DIR}_py{PYTHON_VERSION}.
-	conda create ${CONDA_ENV_CREATION_FLAG} python=${PYTHON_VERSION} --yes
-	@echo
-	@echo "Environment created ($(CONDA_ENV_NAME))"
-	@echo
-
 .PHONY: install
 install: ENV_REQS?=dev
 install: UV_FLAGS?=
 install: CHANGED_LIBS?=
 install: # Install package and dependencies
 # A repo with uv.lock builds its environment from the lock. `install` would resolve
-# outside the lock and use whatever pip is on PATH, since uv venvs have none. Jenkins
-# and monorepo libs are exempt, so a repo that has not opted in to the uv pipeline,
-# or a stray lock in libs/<pkg>, still builds.
+# outside the lock. Jenkins and monorepo libs are exempt, so a repo that has not
+# opted in to the uv pipeline, or a stray lock in libs/<pkg>, still builds.
 	@if [ "$(USES_UV_LOCK)" = "yes" ] && [ -z "$${JENKINS_URL}" ]; then \
 		echo "ERROR: this repo builds its environment from uv.lock, so 'make install' is disabled."; \
 		echo "Run 'make build-env' instead."; \
@@ -192,30 +164,12 @@ install: # Install package and dependencies
 		echo "ERROR: uv is not on PATH. Install it: https://docs.astral.sh/uv/getting-started/installation/"; \
 		exit 1; \
 	}
-	uv pip install --upgrade pip setuptools ${UV_FLAGS}
 	@if [ -z "$(strip $(CHANGED_LIBS))" ]; then \
 		set -x; uv pip install -e .[${ENV_REQS}] ${EDITABLE_COMPAT_FLAG} ${EXTRA_INDEX_FLAGS} ${UV_FLAGS}; \
 	else \
 		set -x; python -m vivarium.build_utils.dependency_graph install-editable $(notdir $(CURDIR)) \
 			--changed="$(CHANGED_LIBS)" --env-reqs="$(ENV_REQS)" \
 			--ihme-pypi="$(IHME_PYPI)" --uv-flags="$(UV_FLAGS)"; \
-	fi
-	@$(MAKE) setup-slack
-
-# Path to shared Slack bot token on the team filesystem.
-SLACK_BOT_CONFIG := /mnt/team/simulation_science/priv/engineering/config/slack_bot_config.sh
-
-.PHONY: setup-slack
-setup-slack:
-	@if [ -f $(SLACK_BOT_CONFIG) ]; then \
-		activate_dir="$${CONDA_PREFIX}/etc/conda/activate.d"; \
-		deactivate_dir="$${CONDA_PREFIX}/etc/conda/deactivate.d"; \
-		mkdir -p "$$activate_dir" "$$deactivate_dir"; \
-		cp $(SLACK_BOT_CONFIG) "$$activate_dir/psimulate_slack.sh"; \
-		echo 'unset PSIMULATE_SLACK_BOT_TOKEN' > "$$deactivate_dir/psimulate_slack.sh"; \
-		echo "Slack bot token configured for this environment."; \
-	else \
-		echo "NOTE: Slack bot config not found at $(SLACK_BOT_CONFIG)."; \
 	fi
 
 .PHONY: lint

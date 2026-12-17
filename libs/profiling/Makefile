@@ -38,19 +38,18 @@ help:
 	@echo "make build-env"
 	@echo
 	@echo "USAGE:"
-	@echo "  make build-env [type=<environment type>] [name=<environment name>] [py=<python version>] [include_timestamp=<yes|no>] [lfs=<yes|no>] [artifactory_access=<yes|no>] [keep_env=<yes|no>]"
+	@echo "  make build-env [name=<environment name>] [py=<python version>] [include_timestamp=<yes|no>] [artifactory_access=<yes|no>] [keep_env=<yes|no>]"
 	@echo
 	@echo "ARGUMENTS:"
-	@echo "  type [optional]"
-	@echo "      Type of conda environment. Either 'simulation' (default) or 'artifact'"
 	@echo "  name [optional]"
-	@echo "      Name of the conda environment to create (defaults to <PACKAGE_NAME>_<TYPE>)"
+	@echo "      Name of the venv to build at .venvs/<name> (defaults to building .venv"
+	@echo "      instead). An existing venv there is replaced."
 	@echo "  include_timestamp [optional]"
-	@echo "      Whether to append a timestamp to the environment name. Either 'yes' or 'no' (default)"
-	@echo "  lfs [optional]"
-	@echo "      Whether to install git-lfs in the environment. Either 'yes' or 'no' (default)"
+	@echo "      Whether to build the venv at .venvs/<name>_<timestamp>, or at"
+	@echo "      .venvs/<PACKAGE_NAME>_<timestamp> without a name."
+	@echo "      Either 'yes' or 'no' (default)"
 	@echo "  py [optional]"
-	@echo "      Python version (defaults to latest supported)"
+	@echo "      Python version (defaults to latest supported). uv installs it if needed."
 	@echo "  artifactory_access [optional]"
 	@echo "      Whether the build host can reach the IHME artifactory. Either 'yes'"
 	@echo "      (default) or 'no'; use 'no' to build off-VPN without artifactory."
@@ -59,7 +58,7 @@ help:
 	@echo "      Either 'yes' or 'no' (default, i.e. tear it down)."
 	@echo
 	@echo "After creating the environment:"
-	@echo "  1. Activate it: 'conda activate <environment_name>'"
+	@echo "  1. Activate it: 'source .venv/bin/activate', or 'source .venvs/<name>/bin/activate'"
 	@echo "  2. Run 'make help' again to see all newly available targets"
 	@echo
 endif
@@ -70,7 +69,7 @@ build-env: # Create a new environment with installed packages
 		exit 1; \
 	}
 #	Validate arguments - exit if unsupported arguments are passed
-	@allowed="type name lfs py include_timestamp artifactory_access keep_env"; \
+	@allowed="name py include_timestamp artifactory_access keep_env"; \
 	for arg in $(filter-out build-env,$(MAKECMDGOALS)) $(MAKEFLAGS); do \
 		case $$arg in \
 			*=*) \
@@ -85,72 +84,82 @@ build-env: # Create a new environment with installed packages
 	done
 	
 #   Handle arguments and set defaults
-#   type
-	@$(eval type ?= simulation)
-	@$(call validate_arg,$(type),simulation artifact,type)
-#	name
-	@$(eval name ?= $(PACKAGE_NAME)_$(type))
+#	name - a named venv goes in .venvs/<name>, else the venv is .venv.
+	@if [ "$(origin name)" != "undefined" ]; then \
+		case "$(name)" in \
+			""|.|..|*[!A-Za-z0-9._-]*) \
+				echo "Error: 'name' may only contain letters, digits, '.', '_' and '-', got '$(name)'" >&2; \
+				exit 1 ;; \
+		esac; \
+	fi
+	@$(eval venv := $(if $(name),.venvs/$(name),.venv))
 #	timestamp
 	@$(eval include_timestamp ?= no)
 	@$(call validate_arg,$(include_timestamp),yes no,include_timestamp)
-	@$(if $(filter yes,$(include_timestamp)),$(eval override name := $(name)_$(shell date +%Y%m%d_%H%M%S)),)
-#	lfs
-	@$(eval lfs ?= no)
-	@$(call validate_arg,$(lfs),yes no,lfs)
-#	python version
-	@$(eval py ?= $(shell python -c "import json; versions = json.load(open('python_versions.json')); print(max(versions, key=lambda x: tuple(map(int, x.split('.')))))"))
+	@$(if $(filter yes,$(include_timestamp)),$(eval override venv := .venvs/$(or $(name),$(PACKAGE_NAME))_$(shell date +%Y%m%d_%H%M%S)),)
+#	A failed build removes the venv directory, so refuse a directory that is not a venv.
+	@if [ -e "$(venv)" ] && [ ! -f "$(venv)/pyvenv.cfg" ]; then \
+		echo "Error: '$(venv)' exists but is not a venv. Remove it or pass another name=." >&2; \
+		exit 1; \
+	fi
+#	python version - validate if specified, else use the newest in the json file.
+#	Read with grep, not python, so build-env needs no python on PATH.
+	@$(eval supported_versions := $(shell grep -oE '"[0-9]+\.[0-9]+"' python_versions.json 2>/dev/null | tr -d '"'))
+	@if [ -z "$(supported_versions)" ]; then \
+		echo "Error: could not read the Python versions from $(CURDIR)/python_versions.json." >&2; \
+		exit 1; \
+	fi
+	@if [ -n "$(py)" ] && ! echo " $(supported_versions) " | grep -q " $(py) "; then \
+		echo "Error: Python version '$(py)' is not supported. Available: $$(echo $(supported_versions) | sed 's/ /, /g')" >&2; \
+		exit 1; \
+	fi
+	@$(eval py ?= $(shell printf '%s\n' $(supported_versions) | sort -V | tail -n 1))
 #	artifactory_access
 	@$(eval artifactory_access ?= yes)
-	@$(call validate_arg,$(artifactory_access),yes no,artifactory_access)
+	@case "$(artifactory_access)" in \
+		yes|no) ;; \
+		*) echo "Error: 'artifactory_access' must be 'yes' or 'no', got '$(artifactory_access)'" >&2; exit 1 ;; \
+	esac
 #	keep_env
 	@$(eval keep_env ?= no)
-	@$(call validate_arg,$(keep_env),yes no,keep_env)
+	@case "$(keep_env)" in \
+		yes|no) ;; \
+		*) echo "Error: 'keep_env' must be 'yes' or 'no', got '$(keep_env)'" >&2; exit 1 ;; \
+	esac
 
 #	Tear down on failure rather than leave an env that activates with nothing installed.
 	@if ! $(MAKE) --no-print-directory _build-env \
-			name=$(name) py=$(py) type=$(type) lfs=$(lfs) \
-			artifactory_access=$(artifactory_access); then \
+			venv=$(venv) py=$(py) artifactory_access=$(artifactory_access); then \
 		echo >&2; \
 		if [ "$(keep_env)" = "yes" ]; then \
-			echo "Error: failed to build environment '$(name)'. Keeping it (keep_env=yes)." >&2; \
+			echo "Error: failed to build environment '$(venv)'. Keeping it (keep_env=yes)." >&2; \
 		else \
-			echo "Error: failed to build environment '$(name)'. Removing it; pass keep_env=yes to keep it for inspection." >&2; \
-			conda env remove -n $(name) --yes; \
+			echo "Error: failed to build environment '$(venv)'. Removing it; pass keep_env=yes to keep it for inspection." >&2; \
+			rm -rf "$(venv)"; \
 		fi; \
 		exit 1; \
 	fi
 
 	@echo
 	@echo "Finished building environment"
-	@echo "  name: $(name)"
-	@echo "  type: $(type)"
-	@echo "  git-lfs installed: $(lfs)"
+	@echo "  venv: $(venv)"
 	@echo "  python version: $(py)"
 	@echo
-	@echo "Don't forget to activate it with: 'conda activate $(name)'"
+	@echo "Don't forget to activate it with:"
+	@echo "source $(venv)/bin/activate"
 	@echo
 
-# Extras group that `type` selects from base.mk's `install` target.
-ENV_REQS_FOR_TYPE = $(if $(filter artifact,$(type)),data,dev)
+# Run a command in the venv without activating it.
+IN_VENV = env VIRTUAL_ENV="$(abspath $(venv))" PATH="$(abspath $(venv))/bin:$$PATH"
 
 # Private: the build steps live here so `build-env` can tear down the env if any fails.
 .PHONY: _build-env
 _build-env:
-	conda create -n $(name) python=$(py) --yes
-# 	Without VIRTUAL_ENV, uv targets the conda env that conda run activates, not a stale venv.
-# 	--no-capture-output streams output, so a failure isn't hidden behind a long silence.
-	env -u VIRTUAL_ENV conda run --no-capture-output -n $(name) uv pip install vivarium-build-utils
+# 	--clear replaces an existing venv. --managed-python uses only a Python that uv installs.
+	uv venv --clear --managed-python --python $(py) $(venv)
+	$(IN_VENV) uv pip install vivarium-build-utils
 # 	artifactory_access=no passes an empty IHME_PYPI, which clears base.mk's EXTRA_INDEX_FLAGS
-	env -u VIRTUAL_ENV conda run --no-capture-output -n $(name) make install ENV_REQS=$(ENV_REQS_FOR_TYPE) $(if $(filter no,$(artifactory_access)),IHME_PYPI=)
-	@if [ "$(type)" = "simulation" ]; then \
-		conda install -n $(name) redis -c anaconda -y; \
-	fi
-# 	`set -e` is load-bearing: a multi-command line reports only its last command's status.
-	@if [ "$(lfs)" = "yes" ]; then \
-		set -e; \
-		conda run --no-capture-output -n $(name) conda install -c conda-forge git-lfs --yes; \
-		conda run --no-capture-output -n $(name) git lfs install; \
-	fi
+	$(IN_VENV) make --no-print-directory install $(if $(filter no,$(artifactory_access)),IHME_PYPI=)
 # 	A fresh env's only editable install is this checkout, so an empty list means it never installed.
-	@env -u VIRTUAL_ENV conda run --no-capture-output -n $(name) uv pip list --editable --format=freeze | grep -q . \
-		|| { echo "Error: nothing was installed into '$(name)' from $(CURDIR)." >&2; exit 1; }
+	@$(IN_VENV) uv pip list --editable --format=freeze | grep -q . \
+		|| { echo "Error: nothing was installed into '$(venv)' from $(CURDIR)." >&2; exit 1; }

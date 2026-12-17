@@ -1,3 +1,16 @@
+**5.0.0 - 12/16/26**
+
+- **Breaking change.** Build Jenkins environments in a uv venv instead of a conda
+  environment. ``base.mk`` loses the ``create-env`` and ``setup-slack`` targets and the
+  ``CONDA_ENV_NAME`` variable, and ``make install`` no longer installs pip and
+  setuptools. Jenkins sets ``VENV_PATH`` in place of ``CONDA_ENV_PATH`` and no longer
+  sets ``CONDA_ENV_NAME``
+- Build the development environment in a uv venv with ``make build-env``
+- Run the ``get_vbu_version`` bootstrap with the shared uv and a uv-managed Python
+  instead of a miniconda environment
+- Set ``PYTHON_VERSION`` to the newest version in ``python_versions.json``, not the last
+  entry, and read it without ``python``
+
 **4.18.0 - 12/11/26**
 
 - **Breaking change.** Remove the Jenkins deploy path, which no repo uses since the

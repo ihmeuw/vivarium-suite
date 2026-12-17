@@ -27,8 +27,9 @@ Always `cd libs/<pkg>` before running make targets - they read `python_versions.
 
 ```bash
 cd libs/<pkg>
-make build-env name=<env-name>          # create conda env (uses latest supported py by default)
-conda activate <env-name>
+make build-env                          # create a uv venv at .venv (uses latest supported py by default)
+                                        # name=<name> builds .venvs/<name> instead
+source .venv/bin/activate
 make install ENV_REQS=dev               # install editable + dev extras into active env
 make lint                               # black + isort
 make mypy                               # only if src/ contains a py.typed marker

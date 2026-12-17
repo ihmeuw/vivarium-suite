@@ -20,15 +20,20 @@ If the repo root has a committed `uv.lock`, the environment is the checkout's ow
 - If a conda environment is active, including `base`, run `conda deactivate` until none is active before you build or activate `.venv`. `make build-env` stops for a named environment and warns for `base`.
 - An old `.venv` that holds overlays from before the switch is not a venv. `make build-env` says how to remove it. Ask the user before deleting it.
 
+## Monorepo libraries
+
+The libraries under `libs/` in `vivarium-suite` and `vivarium-internal` have no `uv.lock`. Each one's environment is a uv venv that `make build-env` builds from the lib directory, at `libs/<pkg>/.venv` by default. `name=<name>` builds `libs/<pkg>/.venvs/<name>` instead, so a lib can have several environments, and `py=<version>` picks another Python. It needs `uv` on `PATH`, but no conda and no `python`. These libraries do not use conda.
+
 ## Discovering the right environment
 
 For repos without a `uv.lock`, stop as soon as you have a confident match:
 
 1. **VS Code settings.** Check the interpreter for the current workspace in VS Code.
-2. **Conda env list.** Run `conda env list` and look for envs that either match the repo / monorepo library name or seem to be a shortened version thereof, e.g. 'vct' for 'vivarium_cluster_tools'. If one seems borderline, confirm with the user. 
-3. **Ask the user** if multiple plausible candidates exist. Put the answer in your memory.
+2. **A venv in the checkout.** Look for `.venv` and for named venvs under `.venvs/` in the lib or repo directory. A venv is a directory with a `pyvenv.cfg`. If there are several, ask the user which one to use.
+3. **Conda env list.** Only for a standalone repo that has not moved to uv: run `conda env list` and look for envs that either match the repo name or seem to be a shortened version thereof, e.g. 'alzheimers' for 'vivarium_csu_alzheimers'. If one seems borderline, confirm with the user.
+4. **Ask the user** if multiple plausible candidates exist. Put the answer in your memory.
 
-Don't silently `conda create` a new env to "make the problem go away" — that ends with stale parallel envs and missed bugs.
+Don't silently create a new environment to "make the problem go away". That ends with stale parallel envs and missed bugs.
 
 ## Creating one when none exists
 

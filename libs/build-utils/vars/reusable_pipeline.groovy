@@ -20,7 +20,7 @@ def call(Map config = [:]){
             With uv_lock, these are the extras to sync, separated by commas, and
             empty/omitted means no extras.
   uv_lock: Build the environment from the repo's committed uv.lock with `uv sync`,
-            instead of a conda environment and `make install`. Standalone repos only.
+            instead of resolving it with `make install`. Standalone repos only.
   uv_git_credentials_id: With uv_lock, the Jenkins credential that uv uses to clone
             git sources in uv.lock from private repos. Empty/omitted clones without
             credentials, which works only for public repos.
@@ -59,13 +59,13 @@ def call(Map config = [:]){
   def use_uv_lock = (config?.uv_lock == true)
   def uv_git_credentials_id = config.uv_git_credentials_id ?: ""
 
-  // task_node, conda_env_dir, and run_weekly are resolved in the Initialization
+  // task_node, venv_dir, and run_weekly are resolved in the Initialization
   // stage after user parameters are available (needed for RUN_WEEKLY override).
   def task_node
-  def conda_env_dir
+  def venv_dir
   def uv_python_dir
   def run_weekly
-  conda_env_name_base = "${env.JOB_NAME}-${BUILD_NUMBER}"
+  venv_prefix = "${env.JOB_NAME}-${BUILD_NUMBER}"
 
   echo "Configuration constants:"
   echo "  scheduled_branches: ${scheduled_branches}"
@@ -94,21 +94,14 @@ def call(Map config = [:]){
     environment {
         IS_CRON = "${currentBuild.buildCauses.toString().contains('TimerTrigger')}"
         CRON_SCHEDULE = "${cron_schedule}"
-        // defaults for conda and pip are a local scratch directory /svc-simsci for improved speed.
+        // The uv cache is in a local scratch directory for improved speed.
         // In the past, we used the cluster filesystem which is much slower.
         shared_path="/svc-simsci"
         // Get the branch being built and strip everything but the text after the last "/"
         BRANCH = sh(script: "echo ${GIT_BRANCH} | rev | cut -d '/' -f1 | rev", returnStdout: true).trim()
         TIMESTAMP = sh(script: 'date', returnStdout: true)
-        // Specify the path to the .condarc file via environment variable.
-        // This file configures the shared conda package cache.
-        CONDARC = "${shared_path}/miniconda3/.condarc"
-        CONDA_BIN_PATH = "${shared_path}/miniconda3/bin"
-        // Set the Pip cache.
+        // Set the uv cache.
         XDG_CACHE_HOME = "${shared_path}/pip-cache"
-        // Jenkins commands run in separate processes, so need to activate the environment every
-        // time we run pip, poetry, etc.
-        ACTIVATE_BASE = "source ${CONDA_BIN_PATH}/activate &> /dev/null"
     }
 
     // This agent runs as svc-simsci on node simsci-ci-coordinator-01.
@@ -216,12 +209,12 @@ def call(Map config = [:]){
             }
             def use_slurm = (requires_slurm == "weekly") ? run_weekly : (requires_slurm ? true : false)
             task_node = use_slurm ? 'slurm' : 'matrix-tasks'
-            conda_env_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/envs" : "/svc-simsci/envs"
+            venv_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/envs" : "/svc-simsci/envs"
             // A uv venv links to its Python, so Slurm builds need the Python on the shared
             // filesystem too. Both directories are outside Jenkinsfile.cleanup's sweep, so
             // each Python is installed once, not once per build.
             uv_python_dir = use_slurm ? "/mnt/team/simulation_science/priv/engineering/jenkins/uv-python" : "/svc-simsci/uv-python"
-            echo "Resolved task_node: ${task_node}, conda_env_dir: ${conda_env_dir}"
+            echo "Resolved task_node: ${task_node}, venv_dir: ${venv_dir}"
           }
         }
       }
@@ -236,18 +229,13 @@ def call(Map config = [:]){
             python_versions.each { pythonVersion ->
               parallelPythonVersions["Python ${pythonVersion}"] = {
                 node(task_node) {
-                  // On the uv path the venv takes the conda environment's place, so the
-                  // CONDA_ENV_* names still hold its path.
-                  def env_path = "${conda_env_dir}/${conda_env_name_base}-${pythonVersion}"
+                  def venv_path = "${venv_dir}/${venv_prefix}-${pythonVersion}"
                   def envVars = [
-                    CONDA_ENV_NAME: "${conda_env_name_base}-${pythonVersion}",
-                    CONDA_ENV_PATH: env_path,
+                    VENV_PATH: venv_path,
                     PYTHON_VERSION: pythonVersion,
-                    USE_UV_LOCK: use_uv_lock.toString(),
                     UV_PYTHON_INSTALL_DIR: uv_python_dir,
-                    ACTIVATE: use_uv_lock ?
-                      "source ${env_path}/bin/activate &> /dev/null" :
-                      "source /svc-simsci/miniconda3/bin/activate ${env_path} &> /dev/null",
+                    // Jenkins commands run in separate processes, so each one activates the venv.
+                    ACTIVATE: "source ${venv_path}/bin/activate &> /dev/null",
                   ]
                   
                   withEnv(envVars.collect { k, v -> "${k}=${v}" }) {
@@ -388,7 +376,7 @@ def call(Map config = [:]){
             slackMessage += """
               
               Debug was enabled - MANUALLY CLEAN UP WHEN FINISHED.
-              1. Env path: ${conda_env_dir}/${conda_env_name_base} (on ${task_node} node)
+              1. Venv path: ${venv_dir}/${venv_prefix}-<python version> (on ${task_node} node)
               2. Workspace: ${env.WORKSPACE}
               """.stripIndent()
           }

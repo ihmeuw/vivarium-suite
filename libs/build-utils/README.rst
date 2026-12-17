@@ -18,8 +18,8 @@ or build it from source by cloning the monorepo and installing this package:
 
    git clone https://github.com/ihmeuw/vivarium-suite.git
    cd vivarium-suite/libs/build-utils
-   conda create -n ENVIRONMENT_NAME
-   pip install -e .
+   make build-env
+   source .venv/bin/activate
 
 Overview
 ========
@@ -36,7 +36,13 @@ The Make targets install, build and publish with `uv <https://docs.astral.sh/uv/
 ``make build-env``, ``make install``, ``make build-package`` and
 ``make deploy-package-artifactory`` need ``uv`` on your ``PATH``. See
 `installing uv <https://docs.astral.sh/uv/getting-started/installation/>`_. Jenkins
-uses a uv that is installed by hand on each build node (see below).
+uses a uv that is installed by hand on the shared filesystem (see below).
+
+In a monorepo lib, ``make build-env`` builds a uv venv at ``.venv`` with a
+uv-managed Python and installs the lib into it with ``make install``. Pass
+``name=<name>`` to build it at ``.venvs/<name>`` instead, and ``py=<version>`` for
+another Python version from ``python_versions.json``. It needs no conda and no
+``python`` on your ``PATH``.
 
 Monorepo support
 ================
@@ -84,30 +90,40 @@ standalone repo would, with one new argument::
 install`` pulls in. Omit it (or leave empty) on standalone repos to keep
 base.mk's default of ``dev``.
 
+Jenkins environments
+--------------------
+
+Jenkins builds each Python version's environment in a uv venv with a uv-managed
+Python. Without ``uv_lock``, it creates an empty venv and installs the package
+into it with ``make install``. Jenkins does not use conda.
+
+- Jenkins uses one uv, installed by hand once in
+  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin``. It is on the
+  shared filesystem, so all builds, the ``get_vbu_version`` bootstrap, and the weekly
+  cleanup use the same uv. A build fails with the install command if uv is missing.
+  To install uv, or to replace it with the latest release, run this as
+  ``svc-simsci``::
+
+      curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin sh
+
+- uv installs the Pythons itself, in ``/svc-simsci/uv-python`` or, for Slurm builds
+  and the ``get_vbu_version`` bootstrap,
+  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-python``. It skips a
+  Python version that is already there.
+
 Building from uv.lock
 ---------------------
 
 A standalone repo with a committed ``uv.lock`` can pass ``uv_lock: true``. Jenkins
 then builds each Python version's environment with ``uv sync --locked`` instead of
-a conda environment and ``make install``, so CI installs exactly what the lock pins
+``make install``, so CI installs exactly what the lock pins
 and fails if the lock is out of date. Lint, tests, and docs run in that venv as
 before.
 
-- ``env_reqs`` names the extras to sync, separated by commas. Unlike the conda
-  path, leaving it empty means no extras. A ``dev`` dependency group is still
+- ``env_reqs`` names the extras to sync, separated by commas. Unlike the
+  ``make install`` path, leaving it empty means no extras. A ``dev`` dependency group is still
   installed, because ``uv sync`` includes it by default.
 - The project is installed as a regular package, not an editable one.
-- Jenkins uses one uv, installed by hand once in
-  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin``. It is on the
-  shared filesystem, so all builds and the weekly cleanup use the same uv. A build
-  fails with the install command if uv is missing. To install uv, or to replace it
-  with the latest release, run this as ``svc-simsci``::
-
-      curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/mnt/team/simulation_science/priv/engineering/jenkins/uv-bin sh
-
-- uv installs the Pythons itself, in ``/svc-simsci/uv-python`` or, for Slurm builds,
-  ``/mnt/team/simulation_science/priv/engineering/jenkins/uv-python``. It skips a
-  Python version that is already there.
 - If ``uv.lock`` has git sources from private repos, pass
   ``uv_git_credentials_id: '<jenkins-credential-id>'`` with a credential that can
   read them. ``uv sync`` then runs with that credential.

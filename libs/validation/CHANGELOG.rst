@@ -1,3 +1,8 @@
+**0.6.4 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+
 **0.6.3 - 12/15/26**
 
 - Match age groups whose bounds are stored at different precisions when formatting a

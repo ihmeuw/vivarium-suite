@@ -1,3 +1,8 @@
+**0.1.3 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+
 **0.1.2 - 11/24/26**
 
 - Fix the Read the Docs build, which read cluster-tools' version together with the date

@@ -1,3 +1,8 @@
+**6.2.3 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+
 **6.2.2 - 12/16/26**
 
 - Fix the two type errors that mypy 2.5.0 reports. ``rate_to_probability`` now always

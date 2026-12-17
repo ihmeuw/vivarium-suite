@@ -36,10 +36,7 @@ def runDebugInfo(Map skipEval = [:]) {
         ACTIVATE:       '${ACTIVATE}'
         BUILD_NUMBER:   '${BUILD_NUMBER}'
         BRANCH:         '${BRANCH}'
-        CONDARC:        '${CONDARC}'
-        CONDA_BIN_PATH: '${CONDA_BIN_PATH}'
-        CONDA_ENV_NAME: '${CONDA_ENV_NAME}'
-        CONDA_ENV_PATH: '${CONDA_ENV_PATH}'
+        VENV_PATH:      '${VENV_PATH}'
         GIT_BRANCH:     '${GIT_BRANCH}'
         JOB_NAME:       '${JOB_NAME}'
         WORKSPACE:      '${WORKSPACE}'
@@ -81,6 +78,21 @@ def loadSharedFiles() {
     }
 }
 
+// Run body with the uv settings that the Jenkins builds share, plus extraEnv.
+def withUvEnv(List<String> extraEnv = [], Closure body) {
+    withEnv(extraEnv + [
+        // The cache and the venv can be on different filesystems.
+        "UV_LINK_MODE=copy",
+        "UV_PYTHON_PREFERENCE=only-managed",
+        // Without this, installing a Python also writes a python3.X link into
+        // the service account's ~/.local/bin.
+        "UV_PYTHON_INSTALL_BIN=0",
+    ]) {
+        body()
+    }
+}
+
+// Create an empty venv at VENV_PATH, for installPackage to install into.
 def buildEnvironment() {
     stage("Build Environment - Python ${PYTHON_VERSION}") {
         withWorkingDirectory {
@@ -88,14 +100,17 @@ def buildEnvironment() {
                 echo "working directory: ${pwd()}"
                 sh 'ls -la'
             }
-            // The env should have been cleaned out after the last build, but delete it again
+            // The venv should have been cleaned out after the last build, but delete it again
             // here just to be safe.
-            sh "rm -rf ${CONDA_ENV_PATH}"
-            sh "${env.ACTIVATE_BASE} && make create-env PYTHON_VERSION=${PYTHON_VERSION}"
-            // Use the uv installed by hand (see require_uv.groovy), and link it into the
-            // env's bin. ACTIVATE then puts uv on PATH for make install and later stages.
+            sh "rm -rf ${VENV_PATH}"
+            // uv is installed by hand (see require_uv.groovy and the README).
             String uv = require_uv()
-            sh "ln -sf '${uv}' '${CONDA_ENV_PATH}/bin/uv'"
+            withUvEnv {
+                sh "${uv} python install ${PYTHON_VERSION}"
+                sh "${uv} venv --python ${PYTHON_VERSION} ${VENV_PATH}"
+            }
+            // ACTIVATE then puts uv on PATH for make install and later stages.
+            sh "ln -sf '${uv}' '${VENV_PATH}/bin/uv'"
             // open permissions for test users to create file in workspace
             sh "chmod 777 ${WORKSPACE}"
         }
@@ -109,22 +124,24 @@ def installPackage(String env_reqs = "", boolean useCache = false) {
     env_reqs = env_reqs ? "ENV_REQS=${env_reqs}" : ""
     // Respect the IHME_PYPI env override (matching base.mk) so a caller that
     // disables artifactory access via env.IHME_PYPI='' isn't silently re-pointed
-    // at the production index by the second pip install below. Defaults to the
+    // at the production index by the second uv pip install below. Defaults to the
     // canonical artifactory URL when unset, preserving prior behavior.
     String ihmePypi = env.IHME_PYPI ?: 'https://artifactory.ihme.washington.edu/artifactory/api/pypi/pypi-shared/'
     String extraIndex = ihmePypi ? "--extra-index-url ${ihmePypi}simple/ --index-strategy unsafe-best-match" : ""
-    // Use pip cache only on push/PR
+    // Use the uv cache only on push/PR
     String noCache = useCache ? "" : "--no-cache"
     String uvFlags = noCache ? "UV_FLAGS='${noCache}'" : ""
     stage("Install Package - Python ${PYTHON_VERSION}") {
         withWorkingDirectory {
-            sh "${ACTIVATE} && make install ${env_reqs} ${uvFlags} && uv pip install . ${extraIndex} ${noCache}"
+            withUvEnv {
+                sh "${ACTIVATE} && make install ${env_reqs} ${uvFlags} && uv pip install . ${extraIndex} ${noCache}"
+            }
         }
     }
 }
 
 // Build the environment from the repo's uv.lock, in place of buildEnvironment and
-// installPackage. The venv goes at CONDA_ENV_PATH, so ACTIVATE and cleanup find it there.
+// installPackage. The venv goes at VENV_PATH, so ACTIVATE and cleanup find it there.
 def syncEnvironment(String env_reqs = "", boolean useCache = false, String gitCredentialsId = "") {
     // Unlike installPackage, an empty env_reqs means no extras. A dev dependency
     // group is still installed, because uv sync includes it by default.
@@ -135,18 +152,10 @@ def syncEnvironment(String env_reqs = "", boolean useCache = false, String gitCr
             if (!fileExists('uv.lock')) {
                 error("uv_lock is set, but there is no uv.lock in ${pwd()}.")
             }
-            sh "rm -rf ${CONDA_ENV_PATH}"
+            sh "rm -rf ${VENV_PATH}"
             // uv is installed by hand (see require_uv.groovy and the README).
             String uv = require_uv()
-            withEnv([
-                "UV_PROJECT_ENVIRONMENT=${CONDA_ENV_PATH}",
-                // The cache and the venv can be on different filesystems.
-                "UV_LINK_MODE=copy",
-                "UV_PYTHON_PREFERENCE=only-managed",
-                // Without this, installing a Python also writes a python3.X link into
-                // the service account's ~/.local/bin.
-                "UV_PYTHON_INSTALL_BIN=0",
-            ]) {
+            withUvEnv(["UV_PROJECT_ENVIRONMENT=${VENV_PATH}"]) {
                 sh "${uv} python install ${PYTHON_VERSION}"
                 // --locked fails the build if uv.lock does not match pyproject.toml.
                 // --no-editable keeps a regular install, so Slurm workers do not read
@@ -235,15 +244,11 @@ def testDocs() {
 def cleanup() {
     // `make clean` is path-relative, so it runs inside the package subdir.
     withWorkingDirectory { sh "make clean" }
-    // CONDA_ENV_PATH is absolute; no working dir needed.
-    // Remove the conda environment immediately to conserve local disk space.
-    // Envs are built on local node storage, not shared NFS, so they must be
-    // cleaned up by the build that created them.
-    if (env.USE_UV_LOCK == 'true') {
-        sh "rm -rf ${CONDA_ENV_PATH}"
-    } else {
-        sh "${env.ACTIVATE_BASE} && conda env remove -p ${CONDA_ENV_PATH} --yes || rm -rf ${CONDA_ENV_PATH}"
-    }
+    // VENV_PATH is absolute; no working dir needed.
+    // Remove the venv immediately to conserve local disk space. Venvs are built on
+    // local node storage, not shared NFS, so they must be cleaned up by the build
+    // that created them.
+    sh "rm -rf ${VENV_PATH}"
     // cleanWs must run outside withWorkingDirectory: deleting the workspace while dir() is
     // still inside it causes a FileNotFoundException when dir() tries to restore its context.
     // deleteDirs: true ensures both WORKSPACE and WORKSPACE@tmp are cleaned.

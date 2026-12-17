@@ -1,3 +1,8 @@
+**1.2.2 - 12/16/26**
+
+- Require ``vivarium-build-utils`` 5, which builds environments in uv venvs
+- Build the development environment in a uv venv with ``make build-env``
+
 **1.2.1 - 12/14/26**
 
 - Write each worker's perf log to its SLURM array job's subdirectory of
