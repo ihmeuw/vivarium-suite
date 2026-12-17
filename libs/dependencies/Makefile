@@ -84,8 +84,8 @@ build-env: # Create a new environment with installed packages
 #	name - a named venv goes in .venvs/<name>, else the venv is .venv.
 	@if [ "$(origin name)" != "undefined" ]; then \
 		case "$(name)" in \
-			""|.|..|*/*|*" "*) \
-				echo "Error: 'name' must be a single directory name, got '$(name)'" >&2; \
+			""|.|..|*[!A-Za-z0-9._-]*) \
+				echo "Error: 'name' may only contain letters, digits, '.', '_' and '-', got '$(name)'" >&2; \
 				exit 1 ;; \
 		esac; \
 	fi

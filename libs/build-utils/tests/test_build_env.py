@@ -165,13 +165,22 @@ class TestVenvPath:
         assert result.returncode == 0, result.stderr
         assert "uv venv --clear --managed-python --python 3.11 .venvs/foo" in result.stdout
 
-    @pytest.mark.parametrize("name", ["", ".", "..", "a/b", "../foo", "a b"])
-    def test_rejects_name_that_is_not_one_directory(
+    @pytest.mark.parametrize(
+        "name", ["", ".", "..", "a/b", "../foo", "a b", "a\\b", "a@b", "a*b"]
+    )
+    def test_rejects_name_with_disallowed_characters(
         self, package_dir: Path, bare_env: dict[str, str], name: str
     ) -> None:
         result = _build_env(package_dir, bare_env, f"name={name}")
         assert result.returncode != 0
-        assert "'name' must be a single directory name" in result.stderr
+        assert "'name' may only contain letters, digits" in result.stderr
+
+    def test_accepts_name_with_allowed_characters(
+        self, package_dir: Path, bare_env: dict[str, str]
+    ) -> None:
+        result = _build_env(package_dir, bare_env, "name=Py3.11_test-1", dry_run=True)
+        assert result.returncode == 0, result.stderr
+        assert ".venvs/Py3.11_test-1" in result.stdout
 
     @pytest.mark.parametrize(
         "args, venv",
