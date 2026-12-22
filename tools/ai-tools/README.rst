@@ -32,6 +32,13 @@ on Windows means Git Bash. To disable the hook, set ``SIMSCI_WRITING_STYLE=off``
 the environment that starts Claude Code, or under ``env`` in
 ``~/.claude/settings.json``.
 
+A ``PreToolUse`` hook (``hooks/merge_guard.py``) asks for your approval before Claude
+merges a PR into ``main`` or ``master``, or pushes to one of them, in any repo. It checks
+the target branch of ``gh pr merge``, ``git push``, and the GitHub MCP merge tool, and it
+also asks if it cannot read a PR's target. It needs ``python3``. It does not see other
+routes, such as ``gh api`` or a merge inside a script, so it does not replace branch
+protection on GitHub.
+
 It includes:
 
 **Model Development**
@@ -124,7 +131,8 @@ The marketplace catalog lives at the monorepo root; the plugin itself lives unde
 - ``tools/ai-tools/skills/``: Claude Code skills (workflow entry points and
   model-loaded reference material).
 - ``tools/ai-tools/hooks/``: the ``SessionStart`` hook that adds the writing-style
-  text to each session.
+  text to each session, and the ``PreToolUse`` hook that guards merges to ``main``
+  with its tests.
 - ``tools/ai-tools/CHANGELOG.rst``: history of plugin changes.
 
 Top-level project metadata (license, code of conduct, contributing guide) lives at the

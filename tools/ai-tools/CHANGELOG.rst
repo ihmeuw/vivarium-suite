@@ -1,3 +1,9 @@
+**0.35.0 - 12/28/26**
+
+- Add a ``PreToolUse`` hook that asks for approval before Claude merges a PR into
+  ``main`` or pushes to it
+- ``team-conventions``: never merge to ``main`` without human approval
+
 **0.34.3 - 12/16/26**
 
 - ``environments``, ``make-commands``, ``framework-clis`` and ``continuous-integration``:
