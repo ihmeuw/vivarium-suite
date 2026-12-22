@@ -1,6 +1,6 @@
 ---
 name: team-conventions
-description: SimSci Engineering team conventions for everyday git/Jira/PR mechanics — branch naming from a MIC ticket, interacting with Jira, opening a PR with the repo's `.github/pull_request_template.md` via the GitHub MCP and linking it from its Jira ticket, flagging the PR for team review in `#vivarium_dev`, and refreshing its test summaries. Use it before every push to a branch (`git push`, a force-push, or a GitHub MCP push), because a push leaves the PR's test summaries stale, and whenever the user asks to "make a branch", "name this branch", "create a ticket", "write a Jira ticket", "point this ticket", "open a PR", "flag a PR for review", "post my PR", "refresh the test summaries", or anything similar where the team convention is the answer.
+description: SimSci Engineering team conventions for everyday git/Jira/PR mechanics — branch naming from a MIC ticket, interacting with Jira, opening a PR with the repo's `.github/pull_request_template.md` via the GitHub MCP and linking it from its Jira ticket, flagging the PR for team review in `#vivarium_dev`, and refreshing its test summaries. Use it before every push to a branch (`git push`, a force-push, or a GitHub MCP push), because a push leaves the PR's test summaries stale, and whenever the user asks to "make a branch", "name this branch", "create a ticket", "write a Jira ticket", "point this ticket", "open a PR", "flag a PR for review", "merge a PR", "post my PR", "refresh the test summaries", or anything similar where the team convention is the answer.
 ---
 
 # SimSci Engineering team conventions
@@ -169,3 +169,7 @@ Post a PR's test summaries when the PR is opened. They go stale when the PR chan
 2. Your summaries are your own file comments that start with the summarizer's ``**Test summary for `<file>`**`` line. Never touch any other comment.
 3. Keep a summary only if it was posted at the head commit (`original_commit_id`) and its file is still in the diff, and edit it if its text changed. Delete every other summary. Then post a file comment (`subject_type=file`) at the head commit on each changed file that has no summary.
 4. Pass each comment body inline (`gh api ... -f body='...'`). Do not write it to a temp file, because a session without write permission stops there.
+
+## 7. Merging to main
+
+Never merge a PR into `main`, or push to `main`, without the user's approval of that merge. An approved PR or a finished task is not approval. When you ask, show the PR's title, link, base branch, approvals, and check status. If the user says no or the merge guard hook's prompt is denied, stop and do not merge another way.
