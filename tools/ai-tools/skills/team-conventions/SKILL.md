@@ -43,6 +43,14 @@ That page (title: *Make a Jira Ticket*, space: SSE) lists the required and optio
 
 Format the draft in **Jira wiki markup** — not Markdown, not RST.
 
+Write the ticket title as a label, not a sentence. Use at most 40 characters. Name the
+specific thing that changes, so that the title is clear in a backlog list. Put the reason,
+the scope, and the conditions in the overview.
+
+- `Check source values once`, not `Check each source value once in the resolve stage`
+- `Clear _parent on child delete`, not `Deleting a ConfigTree child leaves its _parent
+  link, so the detached subtree still resolves paths through its old tree`
+
 That page marks the `TL;DR` as human-written - it is the one section you never draft.
 What that means in practice: open the description with this, left exactly as written:
 

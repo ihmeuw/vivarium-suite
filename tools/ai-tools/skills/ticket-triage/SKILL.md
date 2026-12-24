@@ -31,7 +31,8 @@ recommendations, and file the ones the user approves.
 4. **Group candidates by theme.** Findings that touch the same subsystem or
    share a root cause travel together as one proposed ticket; a significant
    standalone finding (e.g. a confirmed logic bug) gets its own. Name each
-   group with a working ticket title.
+   group with a working ticket title, written by the title rule in
+   `team-conventions` §2.
 5. **Check for duplicates.** Spawn the `_duplicate_finder` sub-agent (one
    call, all groups) with, per group: the working title, a one-paragraph
    digest, and distinctive search terms (component names, symbols, file

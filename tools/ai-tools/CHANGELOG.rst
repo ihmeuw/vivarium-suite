@@ -1,3 +1,8 @@
+**0.34.4 - 12/28/26**
+
+- ``team-conventions``: add a rule for short ticket titles, and refer to it from
+  ``brainstorming`` and ``ticket-triage``
+
 **0.34.3 - 12/16/26**
 
 - ``environments``, ``make-commands``, ``framework-clis`` and ``continuous-integration``:
