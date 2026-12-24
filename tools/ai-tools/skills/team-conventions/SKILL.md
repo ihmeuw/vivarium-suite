@@ -43,9 +43,9 @@ That page (title: *Make a Jira Ticket*, space: SSE) lists the required and optio
 
 Format the draft in **Jira wiki markup** — not Markdown, not RST.
 
-Write the ticket title as a label, not a sentence. Use 2 to 6 words and at most 40
-characters. Name the specific thing that changes, so that the title is clear in a backlog
-list. Put the reason, the scope, and the conditions in the overview.
+Write the ticket title as a label, not a sentence. Use at most 40 characters. Name the
+specific thing that changes, so that the title is clear in a backlog list. Put the reason,
+the scope, and the conditions in the overview.
 
 - `Check source values once`, not `Check each source value once in the resolve stage`
 - `Clear _parent on child delete`, not `Deleting a ConfigTree child leaves its _parent
