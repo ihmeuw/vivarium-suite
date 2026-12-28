@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-MAIN_BRANCHES = {"main", "master"}
+MAIN_BRANCH = "main"
 MERGE = re.compile(r"\bgh\s+pr\s+merge\b([^;&|\n]*)")
 PUSH = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+push\b([^;&|\n]*)")
 SWITCH = re.compile(r"\bgit\s+(?:checkout|switch)\s+(?:-\w+\s+)?([\w./][\w./-]*)")
@@ -29,7 +29,7 @@ def check_merge(pr: str | None, repo: str | None, cwd: str) -> str | None:
     base = run(
         "gh", "pr", "view", *args, "--json", "baseRefName", "-q", ".baseRefName", cwd=cwd
     )
-    if base is not None and base not in MAIN_BRANCHES:
+    if base is not None and base != MAIN_BRANCH:
         return None
     name = f"PR {pr or 'of the current branch'}" + (f" in {repo}" if repo else "")
     return f"Merge {name} into {base or 'a branch that could not be read'}."
@@ -43,7 +43,7 @@ def check_push(words: list[str], switched_to: str | None, cwd: str) -> str | Non
         target = re.sub(r"^\+?(refs/heads/)?", "", ref.split(":")[-1])
         if target in {"HEAD", "@"} or "$" in target:
             target = current
-        if target in MAIN_BRANCHES:
+        if target == MAIN_BRANCH:
             return f"Push directly to {target}, without a PR."
     return None
 
