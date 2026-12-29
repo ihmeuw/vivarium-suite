@@ -34,10 +34,10 @@ the environment that starts Claude Code, or under ``env`` in
 
 A ``PreToolUse`` hook (``hooks/merge_guard.py``) asks for your approval before Claude
 merges a PR into ``main`` or pushes to ``main``, in any repo. It checks
-the target branch of ``gh pr merge``, ``git push``, and the GitHub MCP merge tool, and it
-also asks if it cannot read a PR's target. It needs ``python3``. It does not see other
-routes, such as ``gh api`` or a merge inside a script, so it does not replace branch
-protection on GitHub.
+the target branch of ``gh pr merge``, a ``gh api`` call to a PR's ``merge`` endpoint,
+``git push``, and the GitHub MCP merge tool, and it also asks if it cannot read a PR's
+target. It needs ``python3``. It does not see other routes, such as a GraphQL call or a
+merge inside a script, so it does not replace branch protection on GitHub.
 
 It includes:
 

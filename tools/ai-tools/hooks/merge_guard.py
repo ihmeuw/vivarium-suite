@@ -10,6 +10,9 @@ import sys
 MAIN_BRANCH = "main"
 JIRA_URL = "https://jira.ihme.washington.edu/browse/"
 MERGE = re.compile(r"\bgh\s+pr\s+merge\b([^;&|\n]*)")
+API_MERGE = re.compile(
+    r"\bgh\s+api\b[^;&|\n]*\brepos/([^/\s]+/[^/\s]+)/pulls/([^/\s]+)/merge\b"
+)
 PUSH = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+push\b([^;&|\n]*)")
 SWITCH = re.compile(r"\bgit\s+(?:checkout|switch)\s+(?:-\w+\s+)?([\w./][\w./-]*)")
 TICKET = re.compile(r"\bMIC-\d+", re.IGNORECASE)
@@ -66,6 +69,11 @@ def check_command(command: str, cwd: str) -> str | None:
         names = [word for word in words[:1] if not word.startswith("-")]
         repo = re.search(r"(?:-R|--repo)[\s=]*(\S+)", merge[1])
         reason = check_merge(next(iter(numbers + names), None), repo and repo[1], cwd)
+        if reason:
+            return reason
+    for repo_name, number in API_MERGE.findall(command):
+        # gh fills in "{owner}/{repo}" from the current directory.
+        reason = check_merge(number, None if "{" in repo_name else repo_name, cwd)
         if reason:
             return reason
     for push in PUSH.finditer(command):
