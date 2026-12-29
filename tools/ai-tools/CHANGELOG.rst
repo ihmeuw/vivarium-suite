@@ -1,4 +1,4 @@
-**0.34.4 - 12/28/26**
+**0.34.4 - 12/29/26**
 
 - ``team-conventions``: add a rule for short ticket titles, and refer to it from
   ``brainstorming`` and ``ticket-triage``
