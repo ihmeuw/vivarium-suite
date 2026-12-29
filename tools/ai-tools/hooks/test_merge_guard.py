@@ -13,7 +13,20 @@ from typing import Any
 import merge_guard
 import pytest
 
-PR_BASES = {"7": "main", "8": "epic/thing", "https://github.com/ihmeuw/repo/pull/7": "main"}
+URL = "https://github.com/ihmeuw/repo/pull/7"
+PR = {
+    "baseRefName": "main",
+    "headRefName": "someone/mic-1234/thing",
+    "body": "",
+    "url": URL,
+}
+PRS = {
+    "7": PR,
+    URL: PR,
+    "8": {**PR, "baseRefName": "epic/thing"},
+    "9": {**PR, "headRefName": "thing", "body": "*JIRA issue*: browse/MIC-5678"},
+    "10": {**PR, "headRefName": "thing"},
+}
 
 
 def get_decision(
@@ -26,7 +39,9 @@ def get_decision(
     """Run the hook on a tool call and return its reason to ask, if any."""
 
     def fake_run(*args: str, cwd: str) -> str | None:
-        return branch if args[0] == "git" else PR_BASES.get(args[3])
+        if args[0] == "git":
+            return branch
+        return json.dumps(PRS[args[3]]) if args[3] in PRS else None
 
     event = {"tool_name": tool_name, "tool_input": tool_input, "cwd": "."}
     monkeypatch.setattr(merge_guard, "run", fake_run)
@@ -87,4 +102,27 @@ def test_mcp_merge(
     tool_input = {"owner": "ihmeuw", "repo": "repo", "pullNumber": number}
     tool_name = "mcp__plugin_github_github__merge_pull_request"
     reason = get_decision(monkeypatch, capsys, tool_input, tool_name=tool_name)
-    assert reason == ("Merge PR 7 in ihmeuw/repo into main." if asks else None)
+    assert (reason is not None) == asks
+
+
+@pytest.mark.parametrize(
+    "number, branch, ticket",
+    [
+        ("7", "someone/mic-1234/thing", "https://jira.ihme.washington.edu/browse/MIC-1234"),
+        ("9", "thing", "https://jira.ihme.washington.edu/browse/MIC-5678"),
+        ("10", "thing", "not found"),
+    ],
+)
+def test_merge_prompt(
+    number: str,
+    branch: str,
+    ticket: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reason = get_decision(monkeypatch, capsys, {"command": f"gh pr merge {number}"})
+    assert reason == (
+        f'Do you want to merge "{branch}" into main?\n'
+        f"PR: {URL}\n"
+        f"Jira ticket: {ticket}"
+    )

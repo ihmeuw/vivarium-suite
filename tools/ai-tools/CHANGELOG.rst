@@ -1,4 +1,4 @@
-**0.35.0 - 12/28/26**
+**0.35.0 - 12/29/26**
 
 - Add a ``PreToolUse`` hook that asks for approval before Claude merges a PR into
   ``main`` or pushes to it

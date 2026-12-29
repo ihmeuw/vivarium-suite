@@ -8,9 +8,11 @@ import subprocess
 import sys
 
 MAIN_BRANCH = "main"
+JIRA_URL = "https://jira.ihme.washington.edu/browse/"
 MERGE = re.compile(r"\bgh\s+pr\s+merge\b([^;&|\n]*)")
 PUSH = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+-\S+)*\s+push\b([^;&|\n]*)")
 SWITCH = re.compile(r"\bgit\s+(?:checkout|switch)\s+(?:-\w+\s+)?([\w./][\w./-]*)")
+TICKET = re.compile(r"\bMIC-\d+", re.IGNORECASE)
 
 
 def run(*args: str, cwd: str) -> str | None:
@@ -26,13 +28,20 @@ def check_merge(pr: str | None, repo: str | None, cwd: str) -> str | None:
     """Return a reason to ask if a PR targets main or its target cannot be read."""
     args = [pr] if pr else []
     args += ["--repo", repo] if repo else []
-    base = run(
-        "gh", "pr", "view", *args, "--json", "baseRefName", "-q", ".baseRefName", cwd=cwd
-    )
-    if base is not None and base != MAIN_BRANCH:
+    fields = "baseRefName,headRefName,body,url"
+    output = run("gh", "pr", "view", *args, "--json", fields, cwd=cwd)
+    if output is None:
+        name = f"PR {pr or 'of the current branch'}" + (f" in {repo}" if repo else "")
+        return f"Do you want to merge {name}? Its target branch could not be read."
+    details = json.loads(output)
+    if details["baseRefName"] != MAIN_BRANCH:
         return None
-    name = f"PR {pr or 'of the current branch'}" + (f" in {repo}" if repo else "")
-    return f"Merge {name} into {base or 'a branch that could not be read'}."
+    ticket = TICKET.search(f"{details['headRefName']} {details['body']}")
+    return (
+        f'Do you want to merge "{details["headRefName"]}" into {MAIN_BRANCH}?\n'
+        f"PR: {details['url']}\n"
+        f"Jira ticket: {JIRA_URL + ticket[0].upper() if ticket else 'not found'}"
+    )
 
 
 def check_push(words: list[str], switched_to: str | None, cwd: str) -> str | None:
