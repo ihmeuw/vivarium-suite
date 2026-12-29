@@ -1,3 +1,9 @@
+**0.35.0 - 12/29/26**
+
+- Add a ``PreToolUse`` hook that asks for approval before Claude merges a PR into
+  ``main`` or pushes to it
+- ``team-conventions``: never merge to ``main`` without human approval
+
 **0.34.4 - 12/29/26**
 
 - ``team-conventions``: add a rule for short ticket titles, and refer to it from

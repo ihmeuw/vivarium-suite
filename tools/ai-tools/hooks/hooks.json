@@ -1,5 +1,5 @@
 {
-    "description": "Add the SimSci plain-English writing text to the start of each session.",
+    "description": "Add the SimSci plain-English writing text to the start of each session, and ask for approval before a merge or push to main.",
     "hooks": {
         "SessionStart": [
             {
@@ -7,6 +7,18 @@
                     {
                         "type": "command",
                         "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/writing-style.sh\""
+                    }
+                ]
+            }
+        ],
+        "PreToolUse": [
+            {
+                "matcher": "^(Bash|mcp__.*__merge_pull_request)$",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/merge_guard.py\"",
+                        "timeout": 30
                     }
                 ]
             }
